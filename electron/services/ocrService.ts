@@ -163,14 +163,19 @@ export class OcrService {
       const rawJson = await fs.readFile(outJsonPath, 'utf8');
       const parsed = JSON.parse(rawJson.trim()) as {
         ok?: boolean;
+        errorCode?: string;
         error?: string;
         texts?: string[] | string;
       };
 
       if (!parsed.ok) {
+        const friendlyError =
+          parsed.errorCode === 'OCR_ENGINE_UNAVAILABLE'
+            ? 'Windows 离线 OCR 引擎不可用，请在系统「设置 → 时间和语言 → 语言」中确认已安装中文(简体)语言功能。'
+            : parsed.error || 'WinRT OCR 执行失败';
         return {
           ok: false,
-          error: parsed.error || 'WinRT OCR 执行失败',
+          error: friendlyError,
           slots: [],
           elapsedMs: Date.now() - startTime,
           engine: 'winrt',

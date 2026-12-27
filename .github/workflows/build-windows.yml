@@ -26,6 +26,22 @@ jobs:
           npm run typecheck
           npm test
 
+      - name: Smoke test WinRT OCR script on Windows PowerShell 5.1
+        shell: pwsh
+        run: |
+          $tmp = Join-Path $env:TEMP "hexpilot_ci_ocr"
+          New-Item -ItemType Directory -Force -Path $tmp | Out-Null
+          $img1 = Join-Path $tmp "slot0.png"
+          $outJson = Join-Path $tmp "out.json"
+          Copy-Item "build\icon.png" $img1 -Force
+          powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "electron\scripts\winrt-ocr.ps1" -ImagePathsPipe "$img1|$img1|$img1" -OutputJsonPath $outJson
+          $raw = Get-Content -Raw -Encoding UTF8 $outJson
+          Write-Host "WinRT OCR Smoke Output: $raw"
+          $parsed = $raw | ConvertFrom-Json
+          if (-not $parsed.ok -and $parsed.errorCode -ne "OCR_ENGINE_UNAVAILABLE") {
+            throw "WinRT OCR script failed unexpectedly: $raw"
+          }
+
       - name: Build Windows NSIS & Portable .exe
         run: npm run dist:win
 

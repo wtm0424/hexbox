@@ -216,3 +216,17 @@ describe('Post-Match Analyzer & Personal History Aggregator', () => {
     expect(summary.topAugments.length).toBeGreaterThan(0);
   });
 });
+
+describe('Windows PowerShell 5.1 WinRT OCR Script Safety', () => {
+  it('contains only pure 7-bit ASCII characters so GBK/CP936 Windows PowerShell never misparses strings', async () => {
+    const fs = await import('node:fs/promises');
+    const path = await import('node:path');
+    const content = await fs.readFile(
+      path.resolve(process.cwd(), 'electron/scripts/winrt-ocr.ps1'),
+      'utf8'
+    );
+    for (let i = 0; i < content.length; i++) {
+      expect(content.charCodeAt(i)).toBeLessThan(128);
+    }
+  });
+});
