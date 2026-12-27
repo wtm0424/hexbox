@@ -19,11 +19,13 @@ win:
     - target: portable
       arch:
         - x64
-  artifactName: '${productName}-${version}-win-${arch}-${target}.${ext}'
 nsis:
+  artifactName: '${productName}-${version}-win-${arch}-Setup.${ext}'
   oneClick: false
   allowToChangeInstallationDirectory: true
   createDesktopShortcut: true
   createStartMenuShortcut: true
   shortcutName: HexPilot 海克斯大乱斗助手
   language: '2052'
+portable:
+  artifactName: '${productName}-${version}-win-${arch}-Portable.${ext}'

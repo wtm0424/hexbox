@@ -12,7 +12,7 @@
     "build:renderer": "vite build",
     "build:electron": "esbuild electron/main.ts electron/preload.ts --bundle --platform=node --format=cjs --external:electron --outdir=dist-electron --out-extension:.js=.cjs",
     "build": "npm run build:renderer && npm run build:electron",
-    "dist:win": "npm run build && electron-builder --win --x64",
+    "dist:win": "npm run build && electron-builder --win --x64 --publish never",
     "sync-data": "node scripts/sync-game-data.mjs",
     "typecheck": "tsc --noEmit",
     "test": "vitest run"
