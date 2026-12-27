@@ -565,7 +565,9 @@ const lcuService = new LcuService(defaultDatabase.meta.patch, {
 
 const liveClientService = new LiveClientService(defaultDatabase, (connected, patchData) => {
   liveClientConnected = connected;
-  if (connected && patchData) {
+  if (!connected) {
+    realLiveMatch = null;
+  } else if (patchData) {
     simulatorActive = false;
     realLiveMatch = {
       myChampionId: patchData.myChampionId ?? realLiveMatch?.myChampionId ?? 0,

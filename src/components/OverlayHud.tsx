@@ -1,7 +1,7 @@
 import React, { useMemo, useState } from 'react';
 import { Camera, Check, EyeOff, Lock, RefreshCw, Search, Unlock } from 'lucide-react';
 import type { GameDatabase } from '../data/database';
-import { evaluateAugmentChoices } from '../engine/augmentEngine';
+import { evaluateAugmentChoices, rankAllAugmentsForChampion } from '../engine/augmentEngine';
 import { recommendBuild } from '../engine/buildEngine';
 import { evaluateChampSelect } from '../engine/champSelectEngine';
 import type { Augment, Champion, HexPilotAPI, HexPilotStateSnapshot } from '../types/game';
@@ -78,6 +78,11 @@ export const OverlayHud: React.FC<Props> = ({
     if (!champSelect) return null;
     return evaluateChampSelect(champSelect, db);
   }, [champSelect, db]);
+
+  const topChampAugments = useMemo(() => {
+    if (!myChampion) return [];
+    return rankAllAugmentsForChampion(myChampion, db).slice(0, 4);
+  }, [myChampion, db]);
 
   const manualCandidates = useMemo(() => {
     const q = manualQuery.trim().toLowerCase();
@@ -213,6 +218,41 @@ export const OverlayHud: React.FC<Props> = ({
                     <TierBadge tier={b.tier} />
                   </div>
                 ))}
+              </div>
+            )}
+
+            {topChampAugments.length > 0 && (
+              <div className="overlay-card">
+                <div style={{ fontSize: 12, fontWeight: 700, color: 'var(--gold-bright)' }}>
+                  {myChampion?.name} · 顶级适配海克斯速览
+                </div>
+                {topChampAugments.map((entry) => (
+                  <div key={entry.augment.id} className="row" style={{ justifyContent: 'space-between', gap: 6 }}>
+                    <div className="row" style={{ gap: 6, minWidth: 0 }}>
+                      <SafeIcon src={entry.augment.iconUrl} alt={entry.augment.name} className="item-icon sm" />
+                      <span style={{ fontSize: 12, fontWeight: 600 }}>{entry.augment.name}</span>
+                      <RarityBadge rarity={entry.augment.rarity} />
+                    </div>
+                    <TierBadge tier={entry.tier} />
+                  </div>
+                ))}
+              </div>
+            )}
+
+            {build && (
+              <div className="overlay-card">
+                <div style={{ fontSize: 11.5, fontWeight: 700, color: 'var(--teal)' }}>
+                  常规核心出装预览
+                </div>
+                <div className="row" style={{ gap: 6, flexWrap: 'wrap' }}>
+                  {build.starter && (
+                    <SafeIcon src={build.starter.iconUrl} alt={build.starter.name} className="item-icon sm" />
+                  )}
+                  <SafeIcon src={build.boots.iconUrl} alt={build.boots.name} className="item-icon sm" />
+                  {build.coreItems.map(({ item }) => (
+                    <SafeIcon key={item.id} src={item.iconUrl} alt={item.name} className="item-icon sm" />
+                  ))}
+                </div>
               </div>
             )}
           </>

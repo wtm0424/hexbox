@@ -344,7 +344,7 @@ export class LcuService {
     void this.tick();
     this.pollTimer = setInterval(() => {
       void this.tick();
-    }, 4500);
+    }, 2500);
   }
 
   stop(): void {
@@ -378,7 +378,20 @@ export class LcuService {
     try {
       if (this.connected && this.creds) {
         try {
-          await this.request('/lol-gameflow/v1/gameflow-phase');
+          const phaseRaw = await this.request<string>('/lol-gameflow/v1/gameflow-phase');
+          const cleanPhase = String(phaseRaw || 'None').replace(/^"|"$/g, '').trim();
+          this.handlePhase(cleanPhase);
+          if (cleanPhase === 'ChampSelect') {
+            try {
+              const session = await this.request<Record<string, unknown>>('/lol-champ-select/v1/session');
+              void this.handleChampSelectPayload(session);
+            } catch {
+              // ignore transient champ-select 404
+            }
+          }
+          if (!this.ws) {
+            this.connectWebSocket();
+          }
           return;
         } catch {
           this.disconnect();
@@ -403,14 +416,19 @@ export class LcuService {
           // Early client boot may briefly 404 gameflow-phase; verify LCU responsiveness via current-summoner
           await this.request('/lol-summoner/v1/current-summoner');
         }
+        const cleanPhase = String(phaseRaw || 'None').replace(/^"|"$/g, '').trim();
         this.connected = true;
         this.lastDiagnostic = `已连接国服客户端 (端口 ${discovery.creds.port})`;
         this.callbacks.onConnectionChange(true, discovery.creds.installDir, this.lastDiagnostic);
-        this.handlePhase(phaseRaw);
+        this.handlePhase(cleanPhase);
         this.connectWebSocket();
-        if (phaseRaw === 'ChampSelect') {
-          const session = await this.request<Record<string, unknown>>('/lol-champ-select/v1/session');
-          void this.handleChampSelectPayload(session);
+        if (cleanPhase === 'ChampSelect') {
+          try {
+            const session = await this.request<Record<string, unknown>>('/lol-champ-select/v1/session');
+            void this.handleChampSelectPayload(session);
+          } catch {
+            // ignore
+          }
         }
       } catch {
         this.creds = null;
@@ -490,6 +508,11 @@ export class LcuService {
         const evt = msg[2] as { uri?: string; data?: unknown };
         if (evt.uri === '/lol-gameflow/v1/gameflow-phase' && typeof evt.data === 'string') {
           this.handlePhase(evt.data);
+          if (evt.data === 'ChampSelect') {
+            this.request<Record<string, unknown>>('/lol-champ-select/v1/session')
+              .then((s) => this.handleChampSelectPayload(s))
+              .catch(() => {});
+          }
         } else if (evt.uri === '/lol-champ-select/v1/session' && evt.data && typeof evt.data === 'object') {
           void this.handleChampSelectPayload(evt.data as Record<string, unknown>);
         } else if (evt.uri === '/lol-end-of-game/v1/eog-stats-block' && evt.data && typeof evt.data === 'object') {
@@ -555,23 +578,59 @@ export class LcuService {
       : [];
     const timer = (data.timer || {}) as Record<string, unknown>;
 
-    const me = myTeam.find((p) => Number(p.cellId) === localCellId);
-    const myChampionId = Number(me?.championId || 0);
+    const me = myTeam.find((p) => Number(p.cellId) === localCellId) || myTeam[0];
+    const myChampionId = Number(me?.championId || me?.championPickIntent || 0);
     const allyChampionIds = myTeam
-      .map((p) => Number(p.championId || 0))
+      .map((p) => Number(p.championId || p.championPickIntent || 0))
       .filter((id) => id > 0);
     const benchChampionIds = benchChampions
       .map((b) => Number(b.championId || 0))
       .filter((id) => id > 0);
 
-    const teammates: TeammateProfile[] = await Promise.all(
+    const timerSeconds = Math.round(Number(timer.adjustedTimeLeftInPhase || 0) / 1000);
+
+    // 1. Emit immediately (<10ms) with cached or placeholder teammate profiles so ChampSelect UI renders instantly!
+    const immediateTeammates: TeammateProfile[] = myTeam.map((member, idx) => {
+      const puuid = String(member.puuid || '');
+      const championId = Number(member.championId || member.championPickIntent || 0);
+      const cached = puuid ? this.teammateCache.get(puuid) : undefined;
+      if (cached) return { ...cached, championId };
+      return {
+        puuid: puuid || `slot-${idx}`,
+        summonerName: String(member.gameName || member.summonerName || (puuid ? `召唤师 ${puuid.slice(0, 5)}` : `队友 ${idx + 1}`)),
+        championId,
+        recentGames: 0,
+        recentWinRate: 50,
+        avgKda: '-',
+        avgDamageShare: 20,
+        streak: 0,
+        badge: '查询中',
+        note: '正在读取近期战绩...',
+      };
+    });
+
+    this.callbacks.onChampSelectUpdate({
+      queueId: this.currentQueueId,
+      myChampionId,
+      allyChampionIds,
+      benchChampionIds,
+      teammates: immediateTeammates,
+      timerSeconds,
+    });
+
+    // 2. Enrich uncached teammates asynchronously in the background
+    const hasUncached = myTeam.some((m) => {
+      const p = String(m.puuid || '');
+      return Boolean(p && !this.teammateCache.has(p));
+    });
+    if (!hasUncached) return;
+
+    const enriched: TeammateProfile[] = await Promise.all(
       myTeam.map(async (member) => {
         const puuid = String(member.puuid || '');
-        const championId = Number(member.championId || 0);
+        const championId = Number(member.championId || member.championPickIntent || 0);
         const cached = puuid ? this.teammateCache.get(puuid) : undefined;
-        if (cached) {
-          return { ...cached, championId };
-        }
+        if (cached) return { ...cached, championId };
         const profile = await this.fetchTeammateRecentStats(puuid, championId);
         if (puuid) this.teammateCache.set(puuid, profile);
         return profile;
@@ -583,8 +642,8 @@ export class LcuService {
       myChampionId,
       allyChampionIds,
       benchChampionIds,
-      teammates,
-      timerSeconds: Math.round(Number(timer.adjustedTimeLeftInPhase || 0) / 1000),
+      teammates: enriched,
+      timerSeconds,
     });
   }
 
