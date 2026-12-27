@@ -12,10 +12,10 @@ import type { CalibrationConfig, NormalizedRect } from '../types/game';
  * - Horizontal card center-to-center stride: ~396 units
  */
 const REF_HEIGHT = 1200;
-const CARD_STRIDE_REF = 396;
-const TITLE_WIDTH_REF = 304;
-const TITLE_TOP_REF = 486;
-const TITLE_HEIGHT_REF = 58;
+const CARD_STRIDE_REF = 388;
+const TITLE_WIDTH_REF = 290;
+const TITLE_TOP_REF = 470;
+const TITLE_HEIGHT_REF = 52;
 
 export interface ResolutionPreset {
   id: string;

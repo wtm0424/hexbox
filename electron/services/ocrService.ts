@@ -11,14 +11,22 @@ import { matchAugmentFromOcrText } from '../../src/engine/ocrMatcher';
 
 const execFileAsync = promisify(execFile);
 
-function resolveOcrScriptPath(): string {
-  // Packaged app places unpacked scripts inside app.asar.unpacked
-  const candidatePaths = [
+async function resolveOcrScriptPath(): Promise<string> {
+  const candidates = [
     path.join(process.resourcesPath || '', 'app.asar.unpacked', 'electron', 'scripts', 'winrt-ocr.ps1'),
+    path.join(app.getAppPath().replace(/app\.asar$/i, 'app.asar.unpacked'), 'electron', 'scripts', 'winrt-ocr.ps1'),
     path.join(app.getAppPath(), 'electron', 'scripts', 'winrt-ocr.ps1'),
     path.resolve(__dirname, '../electron/scripts/winrt-ocr.ps1'),
   ];
-  return candidatePaths[0] && app.isPackaged ? candidatePaths[0] : candidatePaths[1];
+  for (const p of candidates) {
+    try {
+      await fs.access(p);
+      return p;
+    } catch {
+      // try next
+    }
+  }
+  return candidates[0];
 }
 
 export class OcrService {
@@ -109,7 +117,7 @@ export class OcrService {
     if (process.platform !== 'win32') {
       return {
         ok: false,
-        error: '当前处于非 Windows 环境，无法调用系统原生 WinRT 中文 OCR；请打包到 Windows 真机使用，或使用模拟/手动选卡测试。',
+        error: '当前处于非 Windows 环境，无法调用系统原生 WinRT 中文 OCR。',
         slots: buffers.map((_, idx) => ({
           slotIndex: idx,
           rawText: '',
@@ -125,6 +133,7 @@ export class OcrService {
 
     const tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), 'hexpilot-ocr-'));
     const tempFiles: string[] = [];
+    const outJsonPath = path.join(tmpDir, 'ocr_result.json');
 
     try {
       for (let i = 0; i < buffers.length; i++) {
@@ -133,8 +142,8 @@ export class OcrService {
         tempFiles.push(filePath);
       }
 
-      const scriptPath = resolveOcrScriptPath();
-      const { stdout } = await execFileAsync(
+      const scriptPath = await resolveOcrScriptPath();
+      await execFileAsync(
         'powershell.exe',
         [
           '-NoProfile',
@@ -143,16 +152,19 @@ export class OcrService {
           'Bypass',
           '-File',
           scriptPath,
-          '-ImagePaths',
-          ...tempFiles,
+          '-ImagePathsPipe',
+          tempFiles.join('|'),
+          '-OutputJsonPath',
+          outJsonPath,
         ],
-        { timeout: 10000, windowsHide: true }
+        { timeout: 12000, windowsHide: true }
       );
 
-      const parsed = JSON.parse((stdout || '{}').trim()) as {
+      const rawJson = await fs.readFile(outJsonPath, 'utf8');
+      const parsed = JSON.parse(rawJson.trim()) as {
         ok?: boolean;
         error?: string;
-        texts?: string[];
+        texts?: string[] | string;
       };
 
       if (!parsed.ok) {
@@ -166,7 +178,12 @@ export class OcrService {
         };
       }
 
-      const rawTexts = Array.isArray(parsed.texts) ? parsed.texts : [];
+      const rawTexts = Array.isArray(parsed.texts)
+        ? parsed.texts
+        : typeof parsed.texts === 'string'
+          ? [parsed.texts]
+          : [];
+
       const slotResults: OcrSlotResult[] = [0, 1, 2].map((slotIndex) => {
         const rawText = rawTexts[slotIndex] || '';
         const match = matchAugmentFromOcrText(rawText, this.db.augments);

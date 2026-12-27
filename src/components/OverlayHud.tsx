@@ -1,5 +1,5 @@
-import React, { useMemo } from 'react';
-import { Camera, Check, EyeOff, Lock, Unlock } from 'lucide-react';
+import React, { useMemo, useState } from 'react';
+import { Camera, Check, EyeOff, Lock, RefreshCw, Search, Unlock } from 'lucide-react';
 import type { GameDatabase } from '../data/database';
 import { evaluateAugmentChoices } from '../engine/augmentEngine';
 import { recommendBuild } from '../engine/buildEngine';
@@ -21,6 +21,10 @@ export const OverlayHud: React.FC<Props> = ({
   embeddedPreview = false,
 }) => {
   const { connection, champSelect, liveMatch, settings } = state;
+  const [scanning, setScanning] = useState(false);
+  const [localMsg, setLocalMsg] = useState<string | null>(null);
+  const [manualOpen, setManualOpen] = useState(false);
+  const [manualQuery, setManualQuery] = useState('');
 
   const myChampion = useMemo(() => {
     const id =
@@ -75,6 +79,46 @@ export const OverlayHud: React.FC<Props> = ({
     return evaluateChampSelect(champSelect, db);
   }, [champSelect, db]);
 
+  const manualCandidates = useMemo(() => {
+    const q = manualQuery.trim().toLowerCase();
+    if (!q) return [];
+    return db.augments
+      .filter((a) => a.name.toLowerCase().includes(q) || a.description.toLowerCase().includes(q))
+      .slice(0, 8);
+  }, [db.augments, manualQuery]);
+
+  const handleScanNow = async () => {
+    setScanning(true);
+    setLocalMsg('正在截屏识别三张海克斯卡片...');
+    try {
+      const res = await bridge.triggerOcrScan();
+      if (!res.ok) {
+        setLocalMsg(res.error || '识别失败，请检查无边框模式与屏幕校准');
+      } else {
+        const matched = res.slots.filter((s) => s.matchedAugmentId !== null);
+        if (matched.length > 0) {
+          setLocalMsg(`识别成功：匹配 ${matched.length}/3 张 (${res.elapsedMs}ms)`);
+        } else {
+          const raw = res.slots.map((s) => s.rawText).filter(Boolean).join(' / ');
+          setLocalMsg(
+            raw
+              ? `未命中海克斯名（识别到：「${raw}」），请微调校准框`
+              : '未检测到卡片文字，请确认游戏内正弹出三选一界面'
+          );
+        }
+      }
+    } finally {
+      setScanning(false);
+    }
+  };
+
+  const handleManualAdd = async (augId: number) => {
+    const current = liveMatch?.offeredAugmentIds || [];
+    const next = [...current.filter((id) => id !== augId), augId].slice(-3);
+    await bridge.setOfferedAugments(next);
+    setManualQuery('');
+  };
+
   return (
     <div
       className="overlay-hud"
@@ -104,9 +148,10 @@ export const OverlayHud: React.FC<Props> = ({
             className="btn btn-subtle btn-sm"
             style={{ padding: '3px 6px' }}
             title={`截屏识别三选一 (${settings.scanHotkey})`}
-            onClick={() => bridge.triggerOcrScan()}
+            onClick={handleScanNow}
+            disabled={scanning}
           >
-            <Camera size={13} />
+            {scanning ? <RefreshCw size={13} /> : <Camera size={13} />}
           </button>
           <button
             className="btn btn-subtle btn-sm"
@@ -173,95 +218,180 @@ export const OverlayHud: React.FC<Props> = ({
           </>
         )}
 
-        {/* In-Progress 3-Pick-1 Compact View */}
-        {connection.phase === 'InProgress' && decision && (
+        {/* In-Progress View — NEVER blank, always shows scan action + status + build */}
+        {connection.phase === 'InProgress' && (
           <>
-            <div
-              className="overlay-card"
-              style={{
-                borderColor: decision.rerollAdvice.shouldReroll
-                  ? 'rgba(245, 158, 11, 0.45)'
-                  : 'rgba(52, 211, 153, 0.4)',
-                background: decision.rerollAdvice.shouldReroll
-                  ? 'rgba(245, 158, 11, 0.1)'
-                  : 'rgba(52, 211, 153, 0.09)',
-              }}
-            >
-              <div style={{ fontSize: 12.5, fontWeight: 700 }}>
-                {decision.rerollAdvice.headline}
-              </div>
-            </div>
-
-            {decision.recommendations.map((rec) => {
-              const isPicked = liveMatch?.pickedAugmentIds.includes(rec.augment.id);
-              return (
-                <div
-                  key={`${rec.slotIndex}-${rec.augment.id}`}
-                  className={`overlay-card ${rec.rank === 1 ? 'rank-1' : ''}`}
+            {/* Quick Scan Action & Auto-Scan Control */}
+            <div className="overlay-card">
+              <div className="row" style={{ gap: 6 }}>
+                <button
+                  className="btn btn-primary btn-sm"
+                  style={{ flex: 1, fontSize: 12 }}
+                  onClick={handleScanNow}
+                  disabled={scanning}
                 >
-                  <div className="row" style={{ justifyContent: 'space-between' }}>
-                    <div className="row" style={{ gap: 6, minWidth: 0 }}>
-                      <span
-                        className="mono"
-                        style={{
-                          fontSize: 11.5,
-                          fontWeight: 700,
-                          color: rec.rank === 1 ? 'var(--gold-bright)' : 'var(--text-muted)',
-                        }}
-                      >
-                        #{rec.rank}
-                      </span>
-                      <SafeIcon
-                        src={rec.augment.iconUrl}
-                        alt={rec.augment.name}
-                        className="item-icon sm"
-                      />
-                      <span style={{ fontSize: 13, fontWeight: 700 }}>{rec.augment.name}</span>
-                      <RarityBadge rarity={rec.augment.rarity} />
-                    </div>
-                    <div className="row" style={{ gap: 5 }}>
-                      <span className="mono" style={{ fontSize: 14, fontWeight: 700 }}>
-                        {rec.score}
-                      </span>
-                      <TierBadge tier={rec.tier} />
-                    </div>
-                  </div>
-                  <div style={{ fontSize: 11.5, color: 'var(--text-secondary)', lineHeight: 1.45 }}>
-                    {rec.reasons[0]}
-                  </div>
-                  <div className="row" style={{ justifyContent: 'space-between', marginTop: 2 }}>
-                    <div className="row" style={{ gap: 4 }}>
-                      {rec.synergyTags.slice(0, 2).map((t) => (
-                        <span key={t} className="tag-chip accent" style={{ fontSize: 10.5 }}>
-                          {t}
-                        </span>
+                  {scanning ? <RefreshCw size={13} /> : <Camera size={13} />}
+                  {scanning ? '识别中...' : `识别三选一 (${settings.scanHotkey})`}
+                </button>
+                <button
+                  className={`btn btn-sm ${settings.autoScanEnabled ? 'btn-emerald' : 'btn-secondary'}`}
+                  style={{ fontSize: 11, padding: '5px 8px' }}
+                  title="开启后对局中每 2.5 秒自动检测屏幕三选一卡片"
+                  onClick={() => bridge.updateSettings({ autoScanEnabled: !settings.autoScanEnabled })}
+                >
+                  自动:{settings.autoScanEnabled ? '开' : '关'}
+                </button>
+                <button
+                  className="btn btn-subtle btn-sm"
+                  style={{ padding: '5px 7px' }}
+                  title="手动输入符文名查分"
+                  onClick={() => setManualOpen((v) => !v)}
+                >
+                  <Search size={13} />
+                </button>
+              </div>
+
+              {(localMsg || liveMatch?.lastOcrError || liveMatch?.lastOcrStatus) && (
+                <div
+                  style={{
+                    fontSize: 11,
+                    lineHeight: 1.4,
+                    color: liveMatch?.lastOcrError ? 'var(--amber)' : 'var(--text-secondary)',
+                  }}
+                >
+                  {liveMatch?.lastOcrError || localMsg || liveMatch?.lastOcrStatus}
+                </div>
+              )}
+
+              {!decision && !liveMatch?.lastOcrError && !localMsg && (
+                <div style={{ fontSize: 11.5, color: 'var(--text-secondary)', lineHeight: 1.45 }}>
+                  游戏弹出海克斯三选一时，点上方按钮或按 <span className="mono">{settings.scanHotkey}</span> 立即识别打分
+                  {settings.autoScanEnabled ? '（已开启自动识别）' : ''}。
+                </div>
+              )}
+
+              {manualOpen && (
+                <div className="stack" style={{ gap: 6, marginTop: 4 }}>
+                  <input
+                    className="input-field"
+                    style={{ width: '100%', padding: '5px 8px', fontSize: 12 }}
+                    placeholder="输入海克斯名字添加对比，如：易损、循环往复..."
+                    value={manualQuery}
+                    onChange={(e) => setManualQuery(e.target.value)}
+                  />
+                  {manualCandidates.length > 0 && (
+                    <div className="row-wrap" style={{ gap: 4 }}>
+                      {manualCandidates.map((aug) => (
+                        <button
+                          key={aug.id}
+                          className="btn btn-secondary btn-sm"
+                          style={{ padding: '3px 7px', fontSize: 11 }}
+                          onClick={() => handleManualAdd(aug.id)}
+                        >
+                          <RarityBadge rarity={aug.rarity} />
+                          <span>{aug.name}</span>
+                        </button>
                       ))}
                     </div>
-                    <button
-                      className={`btn btn-sm ${isPicked ? 'btn-emerald' : 'btn-secondary'}`}
-                      style={{ padding: '2px 8px', fontSize: 11 }}
-                      onClick={() => bridge.confirmPickedAugment(rec.augment.id)}
-                    >
-                      <Check size={12} />
-                      {isPicked ? '已选' : '选这张'}
-                    </button>
+                  )}
+                </div>
+              )}
+            </div>
+
+            {/* Ranked 3-Pick-1 Augment Recommendations */}
+            {decision && (
+              <>
+                <div
+                  className="overlay-card"
+                  style={{
+                    borderColor: decision.rerollAdvice.shouldReroll
+                      ? 'rgba(245, 158, 11, 0.45)'
+                      : 'rgba(52, 211, 153, 0.4)',
+                    background: decision.rerollAdvice.shouldReroll
+                      ? 'rgba(245, 158, 11, 0.1)'
+                      : 'rgba(52, 211, 153, 0.09)',
+                  }}
+                >
+                  <div style={{ fontSize: 12.5, fontWeight: 700 }}>
+                    {decision.rerollAdvice.headline}
                   </div>
                 </div>
-              );
-            })}
 
-            {/* Compact Adaptive Build Bar */}
+                {decision.recommendations.map((rec) => {
+                  const isPicked = liveMatch?.pickedAugmentIds.includes(rec.augment.id);
+                  return (
+                    <div
+                      key={`${rec.slotIndex}-${rec.augment.id}`}
+                      className={`overlay-card ${rec.rank === 1 ? 'rank-1' : ''}`}
+                    >
+                      <div className="row" style={{ justifyContent: 'space-between' }}>
+                        <div className="row" style={{ gap: 6, minWidth: 0 }}>
+                          <span
+                            className="mono"
+                            style={{
+                              fontSize: 11.5,
+                              fontWeight: 700,
+                              color: rec.rank === 1 ? 'var(--gold-bright)' : 'var(--text-muted)',
+                            }}
+                          >
+                            #{rec.rank}
+                          </span>
+                          <SafeIcon
+                            src={rec.augment.iconUrl}
+                            alt={rec.augment.name}
+                            className="item-icon sm"
+                          />
+                          <span style={{ fontSize: 13, fontWeight: 700 }}>{rec.augment.name}</span>
+                          <RarityBadge rarity={rec.augment.rarity} />
+                        </div>
+                        <div className="row" style={{ gap: 5 }}>
+                          <span className="mono" style={{ fontSize: 14, fontWeight: 700 }}>
+                            {rec.score}
+                          </span>
+                          <TierBadge tier={rec.tier} />
+                        </div>
+                      </div>
+                      <div style={{ fontSize: 11.5, color: 'var(--text-secondary)', lineHeight: 1.45 }}>
+                        {rec.reasons[0]}
+                      </div>
+                      <div className="row" style={{ justifyContent: 'space-between', marginTop: 2 }}>
+                        <div className="row" style={{ gap: 4 }}>
+                          {rec.synergyTags.slice(0, 2).map((t) => (
+                            <span key={t} className="tag-chip accent" style={{ fontSize: 10.5 }}>
+                              {t}
+                            </span>
+                          ))}
+                        </div>
+                        <button
+                          className={`btn btn-sm ${isPicked ? 'btn-emerald' : 'btn-secondary'}`}
+                          style={{ padding: '2px 8px', fontSize: 11 }}
+                          onClick={() => bridge.confirmPickedAugment(rec.augment.id)}
+                        >
+                          <Check size={12} />
+                          {isPicked ? '已选' : '选这张'}
+                        </button>
+                      </div>
+                    </div>
+                  );
+                })}
+              </>
+            )}
+
+            {/* Dynamic Recommended Build — ALWAYS visible during InProgress */}
             {build && (
               <div className="overlay-card">
                 <div className="row" style={{ justifyContent: 'space-between' }}>
                   <span style={{ fontSize: 11.5, fontWeight: 700, color: 'var(--gold-bright)' }}>
-                    动态推荐出装
+                    {myChampion?.name} · 动态推荐出装
                   </span>
                   <span style={{ fontSize: 10.5, color: 'var(--text-muted)' }}>
-                    按 {settings.scanHotkey} 重新识别
+                    {pickedAugments.length > 0 ? `已联动 ${pickedAugments.length} 符文` : '已结合敌方阵容'}
                   </span>
                 </div>
                 <div className="row" style={{ gap: 6, flexWrap: 'wrap' }}>
+                  {build.starter && (
+                    <SafeIcon src={build.starter.iconUrl} alt={build.starter.name} className="item-icon sm" />
+                  )}
                   <SafeIcon src={build.boots.iconUrl} alt={build.boots.name} className="item-icon sm" />
                   {build.coreItems.map(({ item }) => (
                     <SafeIcon key={item.id} src={item.iconUrl} alt={item.name} className="item-icon sm" />

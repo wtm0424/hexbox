@@ -17,14 +17,19 @@ export class StorageService {
     const defaults = createDefaultSettings();
     try {
       const raw = await fs.readFile(this.settingsPath, 'utf8');
-      const parsed = JSON.parse(raw) as Partial<AppSettings>;
-      return {
+      const parsed = JSON.parse(raw) as Partial<AppSettings> & { _v?: number };
+      const merged: AppSettings = {
         ...defaults,
         ...parsed,
         calibration: parsed.calibration?.slots?.length === 3
           ? parsed.calibration
           : defaults.calibration,
       };
+      if (!parsed._v || parsed._v < 2) {
+        merged.autoScanEnabled = true;
+        merged.autoScanIntervalMs = 2500;
+      }
+      return merged;
     } catch {
       return defaults;
     }
@@ -32,7 +37,7 @@ export class StorageService {
 
   async saveSettings(settings: AppSettings): Promise<void> {
     await fs.mkdir(path.dirname(this.settingsPath), { recursive: true });
-    await fs.writeFile(this.settingsPath, JSON.stringify(settings, null, 2), 'utf8');
+    await fs.writeFile(this.settingsPath, JSON.stringify({ ...settings, _v: 2 }, null, 2), 'utf8');
   }
 
   async loadHistory(seed: PostMatchRecord[]): Promise<PostMatchRecord[]> {

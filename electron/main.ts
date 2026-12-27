@@ -1,6 +1,7 @@
 import { app, BrowserWindow, dialog, globalShortcut, ipcMain, screen } from 'electron';
 import path from 'node:path';
 import { defaultDatabase } from '../src/data/database';
+import { computePresetCalibration } from '../src/engine/calibration';
 import {
   createDefaultSettings,
   createSeedHistory,
@@ -205,53 +206,99 @@ function openCalibrationWindow(): void {
   });
 }
 
+let ocrScanInFlight = false;
+
 async function performOcrScan(
-  overrideSlots?: [NormalizedRect, NormalizedRect, NormalizedRect]
+  overrideSlots?: [NormalizedRect, NormalizedRect, NormalizedRect],
+  isAuto = false
 ): Promise<OcrScanResponse> {
-  const slots = overrideSlots || settings.calibration.slots;
-  const res = await ocrService.scanScreenSlots(slots);
+  if (ocrScanInFlight) {
+    return {
+      ok: false,
+      error: '正在识别中，请稍候...',
+      slots: [],
+      elapsedMs: 0,
+      engine: ocrService.getEngineName(),
+    };
+  }
+  ocrScanInFlight = true;
+  try {
+    const slots = overrideSlots || settings.calibration.slots;
+    const res = await ocrService.scanScreenSlots(slots);
+    const target = simulatorActive ? simLiveMatch : realLiveMatch;
 
-  if (res.ok) {
-    const matchedIds = res.slots
-      .map((s) => s.matchedAugmentId)
-      .filter((id): id is number => id !== null);
-    const rawTexts = res.slots.map((s) => s.rawText);
-    const confidences = res.slots.map((s) => s.confidence);
+    if (res.ok) {
+      const confidentSlots = res.slots.filter(
+        (s) => s.matchedAugmentId !== null && s.confidence >= (isAuto ? 0.62 : 0.48)
+      );
+      const matchedIds = confidentSlots
+        .map((s) => s.matchedAugmentId)
+        .filter((id): id is number => id !== null);
+      const rawTexts = res.slots.map((s) => s.rawText);
+      const confidences = confidentSlots.map((s) => s.confidence);
 
-    if (matchedIds.length > 0) {
-      const target = simulatorActive ? simLiveMatch : realLiveMatch;
-      if (target) {
-        target.offeredAugmentIds = matchedIds;
+      // Auto-scan only commits when >=2 real augments are visible on screen (avoids normal combat noise)
+      const minRequired = isAuto ? 2 : 1;
+      if (matchedIds.length >= minRequired) {
+        const sameAsCurrent =
+          target &&
+          target.offeredAugmentIds.length === matchedIds.length &&
+          target.offeredAugmentIds.every((id, i) => id === matchedIds[i]);
+
+        if (target) {
+          target.offeredAugmentIds = matchedIds;
+          target.lastOcrRawTexts = rawTexts;
+          target.lastOcrConfidences = confidences;
+          target.lastOcrAt = new Date().toISOString();
+          target.lastOcrStatus = `已识别 ${matchedIds.length}/3 张海克斯符文 (${res.elapsedMs}ms)`;
+          target.lastOcrError = undefined;
+        } else {
+          realLiveMatch = {
+            myChampionId: 0,
+            level: 3,
+            gold: 1400,
+            kills: 0,
+            deaths: 0,
+            assists: 0,
+            gameTimeSec: 0,
+            currentItemIds: [],
+            allyChampionIds: [],
+            enemyChampionIds: [],
+            pickedAugmentIds: [],
+            offeredAugmentIds: matchedIds,
+            lastOcrRawTexts: rawTexts,
+            lastOcrConfidences: confidences,
+            lastOcrAt: new Date().toISOString(),
+            lastOcrStatus: `已识别 ${matchedIds.length}/3 张海克斯符文 (${res.elapsedMs}ms)`,
+          };
+        }
+
+        if (!sameAsCurrent) {
+          if (overlayWindow && !overlayWindow.isDestroyed() && !overlayWindow.isVisible()) {
+            overlayWindow.showInactive();
+            settings.overlayVisible = true;
+          }
+          broadcastState();
+        }
+      } else if (!isAuto && target) {
+        const joinedRaw = rawTexts.filter(Boolean).join(' / ');
         target.lastOcrRawTexts = rawTexts;
-        target.lastOcrConfidences = confidences;
         target.lastOcrAt = new Date().toISOString();
-      } else {
-        realLiveMatch = {
-          myChampionId: 222,
-          level: 3,
-          gold: 1400,
-          kills: 0,
-          deaths: 0,
-          assists: 0,
-          gameTimeSec: 0,
-          currentItemIds: [],
-          allyChampionIds: [],
-          enemyChampionIds: [],
-          pickedAugmentIds: [],
-          offeredAugmentIds: matchedIds,
-          lastOcrRawTexts: rawTexts,
-          lastOcrConfidences: confidences,
-          lastOcrAt: new Date().toISOString(),
-        };
+        target.lastOcrError = joinedRaw
+          ? `未匹配到海克斯名称（读到文字：「${joinedRaw}」），可到「屏幕校准」微调框位置`
+          : '未在识别框内读到文字：请确认当前屏幕正显示三选一界面，且游戏处于「无边框」模式';
+        broadcastState();
       }
-      if (overlayWindow && !overlayWindow.isDestroyed() && !overlayWindow.isVisible()) {
-        overlayWindow.showInactive();
-        settings.overlayVisible = true;
-      }
+    } else if (!isAuto && target) {
+      target.lastOcrAt = new Date().toISOString();
+      target.lastOcrError = res.error || '截屏识别失败';
       broadcastState();
     }
+
+    return res;
+  } finally {
+    ocrScanInFlight = false;
   }
-  return res;
 }
 
 function registerHotkeys(): void {
@@ -266,7 +313,7 @@ function registerHotkeys(): void {
   };
 
   safeRegister(settings.scanHotkey, () => {
-    void performOcrScan();
+    void performOcrScan(undefined, false);
   });
 
   safeRegister(settings.toggleOverlayHotkey, () => {
@@ -297,7 +344,7 @@ function refreshAutoScanTimer(): void {
   if (settings.autoScanEnabled) {
     autoScanTimer = setInterval(() => {
       if (!simulatorActive && liveClientConnected) {
-        void performOcrScan();
+        void performOcrScan(undefined, true);
       }
     }, Math.max(2000, settings.autoScanIntervalMs));
   }
@@ -536,6 +583,8 @@ const liveClientService = new LiveClientService(defaultDatabase, (connected, pat
       lastOcrRawTexts: realLiveMatch?.lastOcrRawTexts,
       lastOcrConfidences: realLiveMatch?.lastOcrConfidences,
       lastOcrAt: realLiveMatch?.lastOcrAt,
+      lastOcrStatus: realLiveMatch?.lastOcrStatus,
+      lastOcrError: realLiveMatch?.lastOcrError,
     };
   }
   broadcastState();
@@ -543,6 +592,13 @@ const liveClientService = new LiveClientService(defaultDatabase, (connected, pat
 
 app.whenReady().then(async () => {
   settings = await storage.loadSettings();
+  // Auto-fit default calibration to user's actual primary display resolution unless manually customized
+  if (!settings.calibration.presetName || settings.calibration.presetName === '1920 × 1080 (16:9)' || settings.calibration.presetName.startsWith('自适应')) {
+    const primary = screen.getPrimaryDisplay();
+    const physW = Math.round(primary.size.width * primary.scaleFactor);
+    const physH = Math.round(primary.size.height * primary.scaleFactor);
+    settings.calibration = computePresetCalibration(physW, physH, `自适应 (${physW}×${physH})`);
+  }
   history = await storage.loadHistory(createSeedHistory(defaultDatabase));
   lastPostMatch = history[0] || null;
   // Auto-enable simulator only if non-Windows or client not yet attached so UI is immediately rich

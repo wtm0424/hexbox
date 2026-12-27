@@ -113,6 +113,8 @@ export interface LiveMatchState {
   lastOcrRawTexts?: string[];
   lastOcrConfidences?: number[];
   lastOcrAt?: string;
+  lastOcrStatus?: string;
+  lastOcrError?: string;
 }
 
 export interface PostMatchRecord {

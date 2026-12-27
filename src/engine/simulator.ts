@@ -16,8 +16,8 @@ export function createDefaultSettings(): AppSettings {
     overlayClickThrough: false,
     overlayOpacity: 0.92,
     overlaySide: 'right',
-    autoScanEnabled: false,
-    autoScanIntervalMs: 3500,
+    autoScanEnabled: true,
+    autoScanIntervalMs: 2500,
     calibration: computePresetCalibration(1920, 1080, '1920 × 1080 (16:9)'),
   };
 }
