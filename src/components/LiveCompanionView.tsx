@@ -1,0 +1,828 @@
+import React, { useMemo, useState } from 'react';
+import {
+  AlertTriangle,
+  Camera,
+  Check,
+  RefreshCw,
+  Shield,
+  Sparkles,
+  Swords,
+  Users,
+  X,
+} from 'lucide-react';
+import type { GameDatabase } from '../data/database';
+import { evaluateAugmentChoices } from '../engine/augmentEngine';
+import { recommendBuild } from '../engine/buildEngine';
+import { evaluateChampSelect } from '../engine/champSelectEngine';
+import { analyzePostMatch } from '../engine/postMatchEngine';
+import type {
+  Augment,
+  Champion,
+  GamePhase,
+  HexPilotAPI,
+  HexPilotStateSnapshot,
+} from '../types/game';
+import { RarityBadge, SafeIcon, TierBadge } from './Badges';
+
+interface Props {
+  state: HexPilotStateSnapshot;
+  db: GameDatabase;
+  bridge: HexPilotAPI;
+  onShowToast: (msg: string) => void;
+}
+
+export const LiveCompanionView: React.FC<Props> = ({ state, db, bridge, onShowToast }) => {
+  const [scanning, setScanning] = useState(false);
+  const [slotPickerIndex, setSlotPickerIndex] = useState<number | null>(null);
+  const [slotSearch, setSlotSearch] = useState('');
+
+  const { connection, champSelect, liveMatch, lastPostMatch, settings } = state;
+
+  const myChampion: Champion | null = useMemo(() => {
+    const id =
+      connection.phase === 'ChampSelect'
+        ? champSelect?.myChampionId
+        : liveMatch?.myChampionId ?? lastPostMatch?.championId;
+    return id ? db.championByKey.get(id) ?? null : null;
+  }, [connection.phase, champSelect, liveMatch, lastPostMatch, db]);
+
+  const champSelectAdvice = useMemo(() => {
+    if (!champSelect) return null;
+    return evaluateChampSelect(champSelect, db);
+  }, [champSelect, db]);
+
+  const pickedAugments = useMemo(() => {
+    return (liveMatch?.pickedAugmentIds || [])
+      .map((id) => db.augmentById.get(id))
+      .filter((a): a is Augment => Boolean(a));
+  }, [liveMatch?.pickedAugmentIds, db]);
+
+  const offeredAugments = useMemo(() => {
+    return (liveMatch?.offeredAugmentIds || [])
+      .map((id) => db.augmentById.get(id))
+      .filter((a): a is Augment => Boolean(a));
+  }, [liveMatch?.offeredAugmentIds, db]);
+
+  const allyChampions = useMemo(() => {
+    return (liveMatch?.allyChampionIds || [])
+      .map((id) => db.championByKey.get(id))
+      .filter((c): c is Champion => Boolean(c));
+  }, [liveMatch?.allyChampionIds, db]);
+
+  const enemyChampions = useMemo(() => {
+    return (liveMatch?.enemyChampionIds || [])
+      .map((id) => db.championByKey.get(id))
+      .filter((c): c is Champion => Boolean(c));
+  }, [liveMatch?.enemyChampionIds, db]);
+
+  const augmentDecision = useMemo(() => {
+    if (!myChampion) return null;
+    return evaluateAugmentChoices({
+      champion: myChampion,
+      offeredAugments,
+      pickedAugments,
+      allyChampions,
+      enemyChampions,
+      confidences: liveMatch?.lastOcrConfidences,
+      db,
+    });
+  }, [myChampion, offeredAugments, pickedAugments, allyChampions, enemyChampions, liveMatch?.lastOcrConfidences, db]);
+
+  const buildRec = useMemo(() => {
+    if (!myChampion) return null;
+    return recommendBuild({
+      champion: myChampion,
+      pickedAugments,
+      enemyChampions,
+      db,
+    });
+  }, [myChampion, pickedAugments, enemyChampions, db]);
+
+  const postAnalysis = useMemo(() => {
+    if (!lastPostMatch) return null;
+    return analyzePostMatch(lastPostMatch, db);
+  }, [lastPostMatch, db]);
+
+  const handleScan = async () => {
+    setScanning(true);
+    try {
+      const res = await bridge.triggerOcrScan();
+      if (res.ok) {
+        const count = res.slots.filter((s) => s.matchedAugmentId !== null).length;
+        onShowToast(
+          connection.simulatorActive
+            ? `已模拟抽卡并完成离线评分（${res.elapsedMs}ms）`
+            : `截屏识别完成：匹配 ${count}/3 张海克斯符文（${res.elapsedMs}ms）`
+        );
+      } else {
+        onShowToast(res.error || '识别未命中，请先到「屏幕校准」微调卡槽区域');
+      }
+    } finally {
+      setScanning(false);
+    }
+  };
+
+  const handleReplaceSlot = async (slotIndex: number, augmentId: number) => {
+    const next = [...(liveMatch?.offeredAugmentIds || [])];
+    while (next.length < 3) next.push(db.augments[0].id);
+    next[slotIndex] = augmentId;
+    await bridge.setOfferedAugments(next);
+    setSlotPickerIndex(null);
+    setSlotSearch('');
+  };
+
+  const handlePhaseSwitch = async (phase: GamePhase) => {
+    await bridge.setSimulatorMode(true, phase);
+  };
+
+  const filteredAugments = useMemo(() => {
+    const q = slotSearch.trim().toLowerCase();
+    if (!q) return db.augments.slice(0, 40);
+    return db.augments
+      .filter(
+        (a) =>
+          a.name.toLowerCase().includes(q) ||
+          a.description.toLowerCase().includes(q) ||
+          a.apiName.toLowerCase().includes(q)
+      )
+      .slice(0, 40);
+  }, [db.augments, slotSearch]);
+
+  return (
+    <div className="stack">
+      {/* Phase & Simulator Control Strip */}
+      <div className="panel" style={{ padding: '12px 16px' }}>
+        <div className="row-wrap" style={{ justifyContent: 'space-between' }}>
+          <div className="row-wrap">
+            <span className="tag-chip accent">
+              {connection.simulatorActive
+                ? '模拟演示模式（离线实时演算）'
+                : connection.liveClientConnected
+                  ? '已接入对局（2999 端口）'
+                  : connection.lcuConnected
+                    ? '已连接国服客户端（LCU）'
+                    : '等待游戏客户端启动'}
+            </span>
+
+            <div className="segmented" role="tablist" aria-label="对局阶段切换">
+              <button
+                className={connection.phase === 'ChampSelect' ? 'active' : ''}
+                onClick={() => handlePhaseSwitch('ChampSelect')}
+              >
+                选人阶段
+              </button>
+              <button
+                className={connection.phase === 'InProgress' ? 'active' : ''}
+                onClick={() => handlePhaseSwitch('InProgress')}
+              >
+                对局中 · 三选一
+              </button>
+              <button
+                className={connection.phase === 'EndOfGame' ? 'active' : ''}
+                onClick={() => handlePhaseSwitch('EndOfGame')}
+              >
+                赛后复盘
+              </button>
+            </div>
+          </div>
+
+          <div className="row-wrap">
+            {connection.simulatorActive && myChampion && (
+              <select
+                aria-label="切换当前英雄"
+                className="select-field"
+                value={myChampion.key}
+                onChange={(e) =>
+                  bridge.updateSimulatorState({ myChampionId: Number(e.target.value) })
+                }
+              >
+                {db.champions.map((c) => (
+                  <option key={c.key} value={c.key}>
+                    当前英雄：{c.name}（{c.epithet}）
+                  </option>
+                ))}
+              </select>
+            )}
+
+            <button
+              className="btn btn-primary btn-sm"
+              onClick={handleScan}
+              disabled={scanning}
+            >
+              {scanning ? <RefreshCw size={14} className="spin" /> : <Camera size={14} />}
+              {connection.simulatorActive
+                ? '模拟抽取三选一'
+                : `截屏识别三选一 (${settings.scanHotkey})`}
+            </button>
+          </div>
+        </div>
+      </div>
+
+      {/* ===== Phase 1: Champ Select ===== */}
+      {connection.phase === 'ChampSelect' && champSelect && champSelectAdvice && (
+        <div className="grid-main-aside">
+          <div className="stack">
+            {/* My Champion & Summoner Spells */}
+            <div className="panel">
+              <div className="panel-header">
+                <div className="panel-title">
+                  <Sparkles size={16} color="var(--gold-bright)" />
+                  选人阶段决策 · 召唤师技能推荐
+                </div>
+                <span className="mono panel-subtitle">
+                  海克斯大乱斗队列 #{champSelect.queueId}
+                </span>
+              </div>
+
+              {champSelectAdvice.myChampion && (
+                <div className="row-wrap" style={{ justifyContent: 'space-between', gap: 16 }}>
+                  <div className="row" style={{ gap: 13 }}>
+                    <SafeIcon
+                      src={champSelectAdvice.myChampion.iconUrl}
+                      alt={champSelectAdvice.myChampion.name}
+                      className="champ-avatar lg"
+                    />
+                    <div>
+                      <div className="row" style={{ gap: 8 }}>
+                        <span style={{ fontSize: 18, fontWeight: 800 }}>
+                          {champSelectAdvice.myChampion.name}
+                        </span>
+                        <TierBadge tier={champSelectAdvice.tier} />
+                        <span className="mono" style={{ fontSize: 13, color: 'var(--gold-bright)' }}>
+                          {champSelectAdvice.rating} 分
+                        </span>
+                      </div>
+                      <div style={{ fontSize: 12.5, color: 'var(--text-secondary)', marginTop: 4 }}>
+                        {champSelectAdvice.myChampion.epithet} · 射程{' '}
+                        <span className="mono">{champSelectAdvice.myChampion.attackRange}</span> ·{' '}
+                        {champSelectAdvice.myChampion.isRanged ? '远程' : '近战'}
+                      </div>
+                    </div>
+                  </div>
+
+                  <div className="row" style={{ gap: 10 }}>
+                    {champSelectAdvice.recommendedSpells.map((spell) => (
+                      <div
+                        key={spell.id}
+                        className="row"
+                        style={{
+                          background: 'var(--bg-inset)',
+                          padding: '6px 10px',
+                          borderRadius: 8,
+                          border: '1px solid var(--border-subtle)',
+                        }}
+                      >
+                        <SafeIcon src={spell.iconUrl} alt={spell.name} className="spell-icon" />
+                        <div>
+                          <div style={{ fontSize: 12.5, fontWeight: 700 }}>{spell.name}</div>
+                          <div className="mono" style={{ fontSize: 11, color: 'var(--text-muted)' }}>
+                            CD {spell.cooldown}s
+                          </div>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
+
+              <div className="augment-reason" style={{ marginTop: 12 }}>
+                {champSelectAdvice.spellReason}
+              </div>
+
+              {/* Team Damage Balance */}
+              <div className="row-wrap" style={{ marginTop: 12 }}>
+                <span className="tag-chip">物理输出：{champSelectAdvice.compSummary.adCount}</span>
+                <span className="tag-chip">魔法输出：{champSelectAdvice.compSummary.apCount}</span>
+                <span className="tag-chip">前排坦克：{champSelectAdvice.compSummary.tankCount}</span>
+                <span className="tag-chip">功能辅助：{champSelectAdvice.compSummary.supportCount}</span>
+              </div>
+
+              {champSelectAdvice.compSummary.warnings.length > 0 && (
+                <div className="stack" style={{ marginTop: 10, gap: 6 }}>
+                  {champSelectAdvice.compSummary.warnings.map((w, idx) => (
+                    <div
+                      key={idx}
+                      className="row"
+                      style={{
+                        fontSize: 12.5,
+                        color: 'var(--amber)',
+                        background: 'var(--amber-soft)',
+                        padding: '8px 11px',
+                        borderRadius: 7,
+                      }}
+                    >
+                      <AlertTriangle size={14} />
+                      <span>{w}</span>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+
+            {/* Bench Swap Suggestions */}
+            <div className="panel">
+              <div className="panel-header">
+                <div className="panel-title">备战席换人推荐</div>
+                <span className="panel-subtitle">结合当前 5 人阵容短板实时评估</span>
+              </div>
+
+              <div className="stack" style={{ gap: 8 }}>
+                {champSelectAdvice.benchSuggestions.map((b) => (
+                  <div key={b.champion.key} className="list-row">
+                    <SafeIcon
+                      src={b.champion.iconUrl}
+                      alt={b.champion.name}
+                      className="champ-avatar"
+                    />
+                    <div style={{ flex: 1, minWidth: 0 }}>
+                      <div className="row" style={{ gap: 8 }}>
+                        <span style={{ fontWeight: 700, fontSize: 13.5 }}>{b.champion.name}</span>
+                        <TierBadge tier={b.tier} />
+                        {b.fillsGap && <span className="tag-chip good">补齐阵容短板</span>}
+                      </div>
+                      <div style={{ fontSize: 12, color: 'var(--text-secondary)', marginTop: 3 }}>
+                        {b.reason}
+                      </div>
+                    </div>
+                    <div className="mono" style={{ fontSize: 15, fontWeight: 700, color: 'var(--gold-bright)' }}>
+                      {b.score}
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </div>
+          </div>
+
+          {/* Teammates Recent Performance */}
+          <div className="panel">
+            <div className="panel-header">
+              <div className="panel-title">
+                <Users size={16} color="var(--teal)" />
+                队友近期表现
+              </div>
+              <span className="panel-subtitle">读取自本机 LCU 战绩接口</span>
+            </div>
+
+            <div className="stack" style={{ gap: 10 }}>
+              {champSelect.teammates.map((tm) => {
+                const c = db.championByKey.get(tm.championId);
+                return (
+                  <div key={tm.puuid} className="list-row" style={{ alignItems: 'flex-start' }}>
+                    <SafeIcon
+                      src={c?.iconUrl}
+                      alt={c?.name || '英雄'}
+                      className="champ-avatar sm"
+                    />
+                    <div style={{ flex: 1, minWidth: 0 }}>
+                      <div className="row-wrap" style={{ justifyContent: 'space-between', gap: 6 }}>
+                        <span style={{ fontSize: 13, fontWeight: 700 }}>{tm.summonerName}</span>
+                        <span
+                          className={`tag-chip ${
+                            tm.streak >= 3 ? 'good' : tm.streak <= -3 ? 'warn' : ''
+                          }`}
+                        >
+                          {tm.badge}
+                        </span>
+                      </div>
+                      <div
+                        className="row-wrap mono"
+                        style={{ fontSize: 11.5, color: 'var(--text-secondary)', marginTop: 4 }}
+                      >
+                        <span>近 {tm.recentGames} 场</span>
+                        <span style={{ color: tm.recentWinRate >= 55 ? 'var(--emerald)' : 'var(--text-primary)' }}>
+                          胜率 {tm.recentWinRate}%
+                        </span>
+                        <span>KDA {tm.avgKda}</span>
+                      </div>
+                      <div style={{ fontSize: 11.5, color: 'var(--text-muted)', marginTop: 3 }}>
+                        {tm.note}
+                      </div>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* ===== Phase 2: In-Progress (3-Pick-1 + Adaptive Build) ===== */}
+      {connection.phase === 'InProgress' && liveMatch && myChampion && augmentDecision && (
+        <div className="stack">
+          {/* Champion Header & Picked Augments Bar */}
+          <div className="panel">
+            <div className="row-wrap" style={{ justifyContent: 'space-between', gap: 14 }}>
+              <div className="row" style={{ gap: 12 }}>
+                <SafeIcon src={myChampion.iconUrl} alt={myChampion.name} className="champ-avatar lg" />
+                <div>
+                  <div className="row" style={{ gap: 8 }}>
+                    <span style={{ fontSize: 18, fontWeight: 800 }}>{myChampion.name}</span>
+                    <span className="tag-chip accent">Lv.{liveMatch.level}</span>
+                    <span className="mono" style={{ fontSize: 13, color: 'var(--text-secondary)' }}>
+                      {liveMatch.kills}/{liveMatch.deaths}/{liveMatch.assists}
+                    </span>
+                    <span className="mono" style={{ fontSize: 12.5, color: 'var(--gold)' }}>
+                      {liveMatch.gold}G
+                    </span>
+                  </div>
+                  <div style={{ fontSize: 12.5, color: 'var(--text-secondary)', marginTop: 4 }}>
+                    {augmentDecision.archetypeSummary}
+                  </div>
+                </div>
+              </div>
+
+              {/* Picked Augments Chips */}
+              <div className="row-wrap">
+                <span style={{ fontSize: 12, color: 'var(--text-muted)' }}>本局已选海克斯：</span>
+                {pickedAugments.length === 0 ? (
+                  <span className="tag-chip">尚未确认已选符文</span>
+                ) : (
+                  pickedAugments.map((aug) => (
+                    <span
+                      key={aug.id}
+                      className="row"
+                      style={{
+                        gap: 6,
+                        padding: '4px 9px',
+                        borderRadius: 6,
+                        background: 'var(--bg-elevated)',
+                        border: '1px solid var(--border-gold)',
+                        fontSize: 12.5,
+                      }}
+                    >
+                      <RarityBadge rarity={aug.rarity} />
+                      <span>{aug.name}</span>
+                      <button
+                        title="移除已选符文"
+                        onClick={() => bridge.removePickedAugment(aug.id)}
+                        style={{ color: 'var(--text-muted)', display: 'flex' }}
+                      >
+                        <X size={13} />
+                      </button>
+                    </span>
+                  ))
+                )}
+              </div>
+            </div>
+          </div>
+
+          {/* Decision & Reroll Banner */}
+          <div
+            className={`decision-banner ${augmentDecision.rerollAdvice.shouldReroll ? 'reroll' : 'lock'}`}
+          >
+            <div>
+              <div className="decision-headline">{augmentDecision.rerollAdvice.headline}</div>
+              <div className="decision-detail">{augmentDecision.rerollAdvice.detail}</div>
+            </div>
+            <span className="mono panel-subtitle" style={{ flexShrink: 0 }}>
+              {liveMatch.lastOcrAt
+                ? `识别于 ${new Date(liveMatch.lastOcrAt).toLocaleTimeString('zh-CN', { hour12: false })}`
+                : '离线引擎即时演算'}
+            </span>
+          </div>
+
+          {/* 3-Pick-1 Cards Grid */}
+          <div className="grid-3">
+            {augmentDecision.recommendations.map((rec) => {
+              const isPicked = liveMatch.pickedAugmentIds.includes(rec.augment.id);
+              return (
+                <div
+                  key={`${rec.slotIndex}-${rec.augment.id}`}
+                  className={`augment-card ${rec.rank === 1 ? 'top-pick' : ''}`}
+                >
+                  <div className="row" style={{ justifyContent: 'space-between' }}>
+                    <div className="row" style={{ gap: 6 }}>
+                      <span
+                        className="mono"
+                        style={{
+                          fontSize: 12,
+                          fontWeight: 700,
+                          color: rec.rank === 1 ? 'var(--gold-bright)' : 'var(--text-muted)',
+                        }}
+                      >
+                        #{rec.rank} · 卡槽 {rec.slotIndex + 1}
+                      </span>
+                      <RarityBadge rarity={rec.augment.rarity} />
+                    </div>
+                    <span
+                      className={`tag-chip ${
+                        rec.actionLabel === '必拿核心' || rec.actionLabel === '优先选择'
+                          ? 'good'
+                          : rec.actionLabel === '建议刷新'
+                            ? 'warn'
+                            : ''
+                      }`}
+                    >
+                      {rec.actionLabel}
+                    </span>
+                  </div>
+
+                  <div className="augment-head">
+                    <SafeIcon
+                      src={rec.augment.iconUrl}
+                      alt={rec.augment.name}
+                      className="augment-icon"
+                    />
+                    <div style={{ minWidth: 0 }}>
+                      <div className="augment-name">{rec.augment.name}</div>
+                      {rec.confidence !== undefined && (
+                        <div className="mono" style={{ fontSize: 11, color: 'var(--text-muted)', marginTop: 2 }}>
+                          识别置信度 {Math.round(rec.confidence * 100)}%
+                        </div>
+                      )}
+                    </div>
+                    <div className="augment-score-box">
+                      <div
+                        className="augment-score"
+                        style={{
+                          color: rec.rank === 1 ? 'var(--gold-bright)' : 'var(--text-primary)',
+                        }}
+                      >
+                        {rec.score}
+                      </div>
+                      <div style={{ marginTop: 3 }}>
+                        <TierBadge tier={rec.tier} />
+                      </div>
+                    </div>
+                  </div>
+
+                  <div className="row-wrap" style={{ gap: 5 }}>
+                    {rec.synergyTags.map((t) => (
+                      <span key={t} className="tag-chip accent">
+                        {t}
+                      </span>
+                    ))}
+                  </div>
+
+                  <div className="augment-reason">{rec.reasons.join(' ')}</div>
+
+                  <p className="augment-desc" title={rec.augment.description}>
+                    {rec.augment.description}
+                  </p>
+
+                  {rec.linkedItem && (
+                    <div
+                      className="row"
+                      style={{
+                        background: 'var(--bg-inset)',
+                        padding: '6px 8px',
+                        borderRadius: 6,
+                        gap: 8,
+                      }}
+                    >
+                      <SafeIcon
+                        src={rec.linkedItem.iconUrl}
+                        alt={rec.linkedItem.name}
+                        className="item-icon sm"
+                      />
+                      <span style={{ fontSize: 12, color: 'var(--gold-bright)' }}>
+                        绑定升级装备：{rec.linkedItem.name}
+                      </span>
+                    </div>
+                  )}
+
+                  <div className="row" style={{ marginTop: 'auto', paddingTop: 4 }}>
+                    <button
+                      className={`btn btn-sm ${isPicked ? 'btn-emerald' : rec.rank === 1 ? 'btn-primary' : 'btn-secondary'}`}
+                      style={{ flex: 1 }}
+                      onClick={async () => {
+                        if (!isPicked) {
+                          await bridge.confirmPickedAugment(rec.augment.id);
+                          onShowToast(`已确认选择「${rec.augment.name}」，已刷新后续联动与出装建议`);
+                        }
+                      }}
+                    >
+                      <Check size={14} />
+                      {isPicked ? '已锁定此符文' : '确认已选'}
+                    </button>
+                    <button
+                      className="btn btn-subtle btn-sm"
+                      onClick={() => {
+                        setSlotPickerIndex(rec.slotIndex);
+                        setSlotSearch('');
+                      }}
+                    >
+                      手动纠偏
+                    </button>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+
+          {/* Manual Slot Correction Drawer */}
+          {slotPickerIndex !== null && (
+            <div className="panel" style={{ borderColor: 'var(--border-gold)' }}>
+              <div className="panel-header">
+                <div className="panel-title">
+                  手动指定卡槽 {slotPickerIndex + 1} 强化符文（共 {db.augments.length} 张官方卡）
+                </div>
+                <button className="btn btn-subtle btn-sm" onClick={() => setSlotPickerIndex(null)}>
+                  关闭
+                </button>
+              </div>
+              <input
+                className="input-field"
+                style={{ width: '100%', marginBottom: 10 }}
+                placeholder="输入中文符文名称或效果关键词，例如：珠光护手、瞄准镜、暴击、收集者..."
+                value={slotSearch}
+                onChange={(e) => setSlotSearch(e.target.value)}
+                autoFocus
+              />
+              <div className="row-wrap" style={{ maxHeight: 190, overflowY: 'auto' }}>
+                {filteredAugments.map((aug) => (
+                  <button
+                    key={aug.id}
+                    className="btn btn-secondary btn-sm"
+                    onClick={() => handleReplaceSlot(slotPickerIndex, aug.id)}
+                  >
+                    <RarityBadge rarity={aug.rarity} />
+                    <span>{aug.name}</span>
+                  </button>
+                ))}
+              </div>
+            </div>
+          )}
+
+          {/* Dynamic Build + Enemy Matchup */}
+          {buildRec && (
+            <div className="grid-main-aside">
+              <div className="panel">
+                <div className="panel-header">
+                  <div className="panel-title">
+                    <Swords size={16} color="var(--gold-bright)" />
+                    随海克斯动态出装路线
+                  </div>
+                  <span className="panel-subtitle">{buildRec.buildSummary}</span>
+                </div>
+
+                <div className="row-wrap" style={{ marginBottom: 12, gap: 12 }}>
+                  {buildRec.starter && (
+                    <div className="row" style={{ background: 'var(--bg-inset)', padding: '6px 10px', borderRadius: 7 }}>
+                      <SafeIcon src={buildRec.starter.iconUrl} alt={buildRec.starter.name} className="item-icon sm" />
+                      <div>
+                        <div style={{ fontSize: 11, color: 'var(--text-muted)' }}>出门装</div>
+                        <div style={{ fontSize: 12.5, fontWeight: 600 }}>{buildRec.starter.name}</div>
+                      </div>
+                    </div>
+                  )}
+                  <div className="row" style={{ background: 'var(--bg-inset)', padding: '6px 10px', borderRadius: 7 }}>
+                    <SafeIcon src={buildRec.boots.iconUrl} alt={buildRec.boots.name} className="item-icon sm" />
+                    <div>
+                      <div style={{ fontSize: 11, color: 'var(--text-muted)' }}>推荐鞋子</div>
+                      <div style={{ fontSize: 12.5, fontWeight: 600 }}>{buildRec.boots.name}</div>
+                    </div>
+                  </div>
+                </div>
+
+                <div className="grid-2">
+                  <div className="stack" style={{ gap: 8 }}>
+                    <div style={{ fontSize: 12, fontWeight: 700, color: 'var(--gold-bright)' }}>
+                      核心三件套
+                    </div>
+                    {buildRec.coreItems.map(({ item, reason, forcedByAugment }) => (
+                      <div key={item.id} className="build-item-row">
+                        <SafeIcon src={item.iconUrl} alt={item.name} className="item-icon" />
+                        <div style={{ minWidth: 0 }}>
+                          <div className="row" style={{ gap: 6 }}>
+                            <span className="build-item-name">{item.name}</span>
+                            <span className="mono" style={{ fontSize: 11, color: 'var(--text-muted)' }}>
+                              {item.gold}G
+                            </span>
+                            {forcedByAugment && (
+                              <span className="tag-chip accent">海克斯联动</span>
+                            )}
+                          </div>
+                          <div className="build-item-reason">{reason}</div>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+
+                  <div className="stack" style={{ gap: 8 }}>
+                    <div style={{ fontSize: 12, fontWeight: 700, color: 'var(--teal)' }}>
+                      针对敌方变阵备选
+                    </div>
+                    {buildRec.situationalItems.map(({ item, reason }) => (
+                      <div key={item.id} className="build-item-row">
+                        <SafeIcon src={item.iconUrl} alt={item.name} className="item-icon" />
+                        <div style={{ minWidth: 0 }}>
+                          <div className="row" style={{ gap: 6 }}>
+                            <span className="build-item-name">{item.name}</span>
+                            <span className="mono" style={{ fontSize: 11, color: 'var(--text-muted)' }}>
+                              {item.gold}G
+                            </span>
+                          </div>
+                          <div className="build-item-reason">{reason}</div>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              </div>
+
+              {/* Enemy Matchup Summary */}
+              <div className="panel">
+                <div className="panel-header">
+                  <div className="panel-title">
+                    <Shield size={16} color="var(--coral)" />
+                    本局敌方阵容特征
+                  </div>
+                </div>
+                <div className="stack" style={{ gap: 8 }}>
+                  {enemyChampions.map((ec) => (
+                    <div key={ec.key} className="list-row" style={{ padding: '7px 10px' }}>
+                      <SafeIcon src={ec.iconUrl} alt={ec.name} className="champ-avatar sm" />
+                      <div style={{ flex: 1 }}>
+                        <div style={{ fontSize: 13, fontWeight: 600 }}>{ec.name}</div>
+                        <div style={{ fontSize: 11, color: 'var(--text-muted)' }}>
+                          {ec.damageType.toUpperCase()} · {ec.roles.join(' / ')}
+                        </div>
+                      </div>
+                      {ec.traits.includes('healShield') && (
+                        <span className="tag-chip warn">高回复</span>
+                      )}
+                      {ec.damageType === 'tank' && <span className="tag-chip">前排</span>}
+                    </div>
+                  ))}
+                </div>
+              </div>
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* ===== Phase 3: End Of Game Post-Match Review ===== */}
+      {connection.phase === 'EndOfGame' && postAnalysis && (
+        <div className="panel">
+          <div className="panel-header">
+            <div className="panel-title">
+              赛后即时复盘 · {postAnalysis.record.win ? '胜利' : '惜败'}
+            </div>
+            <div className="row">
+              <TierBadge tier={postAnalysis.grade} />
+              <span className="mono" style={{ fontSize: 18, fontWeight: 700, color: 'var(--gold-bright)' }}>
+                {postAnalysis.score} 分
+              </span>
+            </div>
+          </div>
+
+          <div className="grid-3" style={{ marginBottom: 14 }}>
+            <div className="build-item-row" style={{ flexDirection: 'column', alignItems: 'flex-start' }}>
+              <span style={{ fontSize: 12, color: 'var(--text-muted)' }}>本局 KDA</span>
+              <span className="mono" style={{ fontSize: 18, fontWeight: 700 }}>
+                {postAnalysis.record.kills} / {postAnalysis.record.deaths} / {postAnalysis.record.assists}（{postAnalysis.kdaRatio}）
+              </span>
+            </div>
+            <div className="build-item-row" style={{ flexDirection: 'column', alignItems: 'flex-start' }}>
+              <span style={{ fontSize: 12, color: 'var(--text-muted)' }}>分均伤害 (DPM)</span>
+              <span className="mono" style={{ fontSize: 18, fontWeight: 700, color: 'var(--gold-bright)' }}>
+                {postAnalysis.dpm}
+              </span>
+            </div>
+            <div className="build-item-row" style={{ flexDirection: 'column', alignItems: 'flex-start' }}>
+              <span style={{ fontSize: 12, color: 'var(--text-muted)' }}>伤害 / 经济转化率</span>
+              <span className="mono" style={{ fontSize: 18, fontWeight: 700, color: 'var(--emerald)' }}>
+                {postAnalysis.goldEfficiency}
+              </span>
+            </div>
+          </div>
+
+          <div className="grid-2">
+            <div className="stack" style={{ gap: 8 }}>
+              <div style={{ fontSize: 12.5, fontWeight: 700, color: 'var(--emerald)' }}>对局亮点</div>
+              {postAnalysis.highlights.map((h, i) => (
+                <div key={i} className="augment-reason">{h}</div>
+              ))}
+            </div>
+            <div className="stack" style={{ gap: 8 }}>
+              <div style={{ fontSize: 12.5, fontWeight: 700, color: 'var(--amber)' }}>下局优化建议</div>
+              {postAnalysis.suggestions.map((s, i) => (
+                <div key={i} className="augment-reason">{s}</div>
+              ))}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Disconnected Idle Empty State */}
+      {!connection.simulatorActive &&
+        connection.phase !== 'ChampSelect' &&
+        connection.phase !== 'InProgress' &&
+        connection.phase !== 'EndOfGame' && (
+          <div className="panel" style={{ padding: '36px 24px', textAlign: 'center' }}>
+            <h2 style={{ fontSize: 17, marginBottom: 8 }}>等待检测《英雄联盟》国服客户端</h2>
+            <p style={{ fontSize: 13, color: 'var(--text-secondary)', maxWidth: 520, margin: '0 auto 18px', lineHeight: 1.65 }}>
+              请直接通过 WeGame 启动英雄联盟并开启<strong>无边框窗口化</strong>模式；进入海克斯大乱斗选人界面或对局后，本助手与桌面悬浮窗会自动联动。你也可以先开启模拟演示模式体验全流程。
+            </p>
+            <button
+              className="btn btn-primary"
+              onClick={() => bridge.setSimulatorMode(true, 'InProgress')}
+            >
+              开启离线模拟模式预览
+            </button>
+          </div>
+        )}
+    </div>
+  );
+};

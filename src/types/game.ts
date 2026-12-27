@@ -1,0 +1,304 @@
+export type AugmentRarity = 'silver' | 'gold' | 'prismatic';
+
+export type PowerTier = 'S+' | 'S' | 'A' | 'B' | 'C';
+
+export type DamageType = 'ad' | 'ap' | 'hybrid' | 'tank' | 'support';
+
+export type GamePhase =
+  | 'Disconnected'
+  | 'Idle'
+  | 'Lobby'
+  | 'ChampSelect'
+  | 'InProgress'
+  | 'EndOfGame';
+
+export interface Augment {
+  id: number;
+  apiName: string;
+  name: string;
+  rarity: AugmentRarity;
+  displayTags: string[];
+  description: string;
+  iconUrl: string;
+  traits: string[];
+  basePower: number;
+  linkedItemId: string | null;
+}
+
+export interface Champion {
+  id: string;
+  key: number;
+  name: string;
+  epithet: string;
+  fullName: string;
+  roles: string[];
+  damageType: DamageType;
+  attackRange: number;
+  isRanged: boolean;
+  resource: string;
+  traits: string[];
+  recommendedSpells: string[];
+  spellReason: string;
+  baseRating: number;
+  iconUrl: string;
+}
+
+export interface GameItem {
+  id: string;
+  name: string;
+  gold: number;
+  plaintext: string;
+  tags: string[];
+  traits: string[];
+  isBoots: boolean;
+  isStarter: boolean;
+  iconUrl: string;
+}
+
+export interface SummonerSpell {
+  id: string;
+  shortKey: string;
+  key: number;
+  name: string;
+  description: string;
+  cooldown: number;
+  iconUrl: string;
+}
+
+export interface GameDataMeta {
+  patch: string;
+  syncedAt: string;
+  source: string;
+  augmentCount: number;
+  championCount: number;
+  itemCount: number;
+  mayhemQueueIds: number[];
+}
+
+export interface TeammateProfile {
+  puuid: string;
+  summonerName: string;
+  championId: number;
+  recentGames: number;
+  recentWinRate: number; // 0..100
+  avgKda: string;
+  avgDamageShare: number; // 0..100
+  streak: number; // positive win streak, negative loss streak
+  badge: string;
+  note: string;
+}
+
+export interface ChampSelectState {
+  queueId: number;
+  myChampionId: number;
+  allyChampionIds: number[];
+  benchChampionIds: number[];
+  teammates: TeammateProfile[];
+  timerSeconds: number;
+}
+
+export interface LiveMatchState {
+  myChampionId: number;
+  level: number;
+  gold: number;
+  kills: number;
+  deaths: number;
+  assists: number;
+  gameTimeSec: number;
+  currentItemIds: string[];
+  allyChampionIds: number[];
+  enemyChampionIds: number[];
+  pickedAugmentIds: number[];
+  offeredAugmentIds: number[];
+  lastOcrRawTexts?: string[];
+  lastOcrConfidences?: number[];
+  lastOcrAt?: string;
+}
+
+export interface PostMatchRecord {
+  id: string;
+  timestamp: string;
+  patch: string;
+  championId: number;
+  win: boolean;
+  kills: number;
+  deaths: number;
+  assists: number;
+  damageDealt: number;
+  damageTaken: number;
+  healingDone: number;
+  goldEarned: number;
+  durationSec: number;
+  pickedAugmentIds: number[];
+  itemIds: string[];
+  allyChampionIds: number[];
+  enemyChampionIds: number[];
+}
+
+export interface PostMatchAnalysis {
+  record: PostMatchRecord;
+  score: number;
+  grade: PowerTier;
+  kdaRatio: number;
+  dpm: number;
+  goldEfficiency: number;
+  highlights: string[];
+  suggestions: string[];
+}
+
+export interface AugmentRecommendation {
+  augment: Augment;
+  slotIndex: number;
+  rank: number;
+  score: number;
+  tier: PowerTier;
+  actionLabel: '必拿核心' | '优先选择' | '稳健可用' | '建议刷新';
+  synergyTags: string[];
+  reasons: string[];
+  linkedItem?: GameItem;
+  confidence?: number;
+}
+
+export interface AugmentDecisionResult {
+  recommendations: AugmentRecommendation[];
+  rerollAdvice: {
+    shouldReroll: boolean;
+    headline: string;
+    detail: string;
+  };
+  archetypeSummary: string;
+}
+
+export interface BenchSuggestion {
+  champion: Champion;
+  score: number;
+  tier: PowerTier;
+  reason: string;
+  fillsGap: boolean;
+}
+
+export interface ChampSelectAdvice {
+  myChampion: Champion | null;
+  rating: number;
+  tier: PowerTier;
+  recommendedSpells: SummonerSpell[];
+  spellReason: string;
+  compSummary: {
+    adCount: number;
+    apCount: number;
+    tankCount: number;
+    supportCount: number;
+    warnings: string[];
+  };
+  benchSuggestions: BenchSuggestion[];
+}
+
+export interface BuildRecommendation {
+  starter: GameItem | null;
+  boots: GameItem;
+  coreItems: Array<{ item: GameItem; reason: string; forcedByAugment?: string }>;
+  situationalItems: Array<{ item: GameItem; reason: string }>;
+  buildSummary: string;
+}
+
+export interface NormalizedRect {
+  x: number; // 0..1
+  y: number; // 0..1
+  width: number; // 0..1
+  height: number; // 0..1
+}
+
+export interface CalibrationConfig {
+  presetName: string;
+  referenceWidth: number;
+  referenceHeight: number;
+  slots: [NormalizedRect, NormalizedRect, NormalizedRect];
+}
+
+export interface AppSettings {
+  scanHotkey: string;
+  toggleOverlayHotkey: string;
+  toggleClickThroughHotkey: string;
+  overlayVisible: boolean;
+  overlayClickThrough: boolean;
+  overlayOpacity: number; // 0.65..1
+  overlaySide: 'left' | 'right';
+  autoScanEnabled: boolean;
+  autoScanIntervalMs: number;
+  calibration: CalibrationConfig;
+}
+
+export interface ConnectionStatus {
+  lcuConnected: boolean;
+  lcuClientPath?: string;
+  liveClientConnected: boolean;
+  phase: GamePhase;
+  simulatorActive: boolean;
+  ocrEngine: 'winrt' | 'fallback' | 'simulator';
+  platform: string;
+}
+
+export interface OcrSlotResult {
+  slotIndex: number;
+  rawText: string;
+  matchedAugmentId: number | null;
+  confidence: number;
+  candidates: Array<{ augmentId: number; name: string; confidence: number }>;
+}
+
+export interface OcrScanResponse {
+  ok: boolean;
+  error?: string;
+  slots: OcrSlotResult[];
+  elapsedMs: number;
+  engine: string;
+  capturedPreviewDataUrl?: string;
+}
+
+export interface HexPilotStateSnapshot {
+  connection: ConnectionStatus;
+  champSelect: ChampSelectState | null;
+  liveMatch: LiveMatchState | null;
+  lastPostMatch: PostMatchRecord | null;
+  history: PostMatchRecord[];
+  settings: AppSettings;
+}
+
+export interface HexPilotAPI {
+  isElectron: boolean;
+  getState: () => Promise<HexPilotStateSnapshot>;
+  onStateUpdate: (cb: (state: HexPilotStateSnapshot) => void) => () => void;
+  updateSettings: (partial: Partial<AppSettings>) => Promise<AppSettings>;
+  toggleOverlay: (visible?: boolean) => Promise<boolean>;
+  setOverlayClickThrough: (enabled: boolean) => Promise<boolean>;
+  openCalibrationOverlay: () => Promise<void>;
+  closeCalibrationOverlay: () => Promise<void>;
+  captureScreenForCalibration: () => Promise<{
+    ok: boolean;
+    dataUrl?: string;
+    width?: number;
+    height?: number;
+    error?: string;
+  }>;
+  triggerOcrScan: (overrideSlots?: [NormalizedRect, NormalizedRect, NormalizedRect]) => Promise<OcrScanResponse>;
+  recognizeImageDataUrls: (slotDataUrls: [string, string, string]) => Promise<OcrScanResponse>;
+  confirmPickedAugment: (augmentId: number) => Promise<void>;
+  removePickedAugment: (augmentId: number) => Promise<void>;
+  setOfferedAugments: (augmentIds: number[]) => Promise<void>;
+  setSimulatorMode: (enabled: boolean, phase?: GamePhase) => Promise<void>;
+  updateSimulatorState: (patch: {
+    phase?: GamePhase;
+    myChampionId?: number;
+    offeredAugmentIds?: number[];
+    pickedAugmentIds?: number[];
+    enemyChampionIds?: number[];
+  }) => Promise<void>;
+  saveMatchRecord: (record: PostMatchRecord) => Promise<PostMatchRecord[]>;
+  syncOfficialData: () => Promise<{ ok: boolean; meta?: GameDataMeta; error?: string }>;
+}
+
+declare global {
+  interface Window {
+    hexpilot?: HexPilotAPI;
+  }
+}

@@ -1,0 +1,41 @@
+{
+  "name": "hexpilot",
+  "productName": "HexPilot 海克斯大乱斗助手",
+  "version": "1.0.0",
+  "description": "离线优先的《英雄联盟》海克斯大乱斗（ARAM: Mayhem）桌面悬浮窗与三选一推荐助手，支持国服 WeGame/LCU 联动与可视化屏幕区域校准。",
+  "author": "HexPilot Contributors",
+  "license": "MIT",
+  "main": "dist-electron/main.cjs",
+  "scripts": {
+    "dev": "vite",
+    "dev:electron": "concurrently -k \"vite\" \"wait-on http://127.0.0.1:5173 && npm run build:electron && electron .\"",
+    "build:renderer": "vite build",
+    "build:electron": "esbuild electron/main.ts electron/preload.ts --bundle --platform=node --format=cjs --external:electron --outdir=dist-electron --out-extension:.js=.cjs",
+    "build": "npm run build:renderer && npm run build:electron",
+    "dist:win": "npm run build && electron-builder --win --x64",
+    "sync-data": "node scripts/sync-game-data.mjs",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "lucide-react": "^0.511.0",
+    "react": "^19.1.0",
+    "react-dom": "^19.1.0",
+    "ws": "^8.18.1"
+  },
+  "devDependencies": {
+    "@types/node": "^22.15.3",
+    "@types/react": "^19.1.2",
+    "@types/react-dom": "^19.1.2",
+    "@types/ws": "^8.18.1",
+    "@vitejs/plugin-react": "^4.4.1",
+    "concurrently": "^9.1.2",
+    "electron": "^35.2.0",
+    "electron-builder": "^26.0.12",
+    "esbuild": "^0.25.2",
+    "typescript": "^5.8.3",
+    "vite": "^6.3.2",
+    "vitest": "^3.1.2",
+    "wait-on": "^8.0.3"
+  }
+}

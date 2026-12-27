@@ -1,0 +1,201 @@
+import { describe, expect, it } from 'vitest';
+import { defaultDatabase } from '../src/data/database';
+import { evaluateAugmentChoices, rankAllAugmentsForChampion } from '../src/engine/augmentEngine';
+import { recommendBuild } from '../src/engine/buildEngine';
+import { computePresetCalibration, normalizedToPixels } from '../src/engine/calibration';
+import { evaluateChampSelect } from '../src/engine/champSelectEngine';
+import { matchAugmentFromOcrText } from '../src/engine/ocrMatcher';
+import { analyzePostMatch, aggregateHistoryStats } from '../src/engine/postMatchEngine';
+import { createSeedHistory, createSimulatorChampSelect } from '../src/engine/simulator';
+import { parseLeagueClientCommandLine, parseLockfileContent } from '../electron/services/lcuService';
+
+describe('Offline Official Patch 16.24.1 zh_CN Database', () => {
+  it('loads all 244 KIWI augments, 170+ champions, clean Howling Abyss items, and ARAM summoners', () => {
+    expect(defaultDatabase.augments.length).toBeGreaterThanOrEqual(240);
+    expect(defaultDatabase.champions.length).toBeGreaterThanOrEqual(170);
+    expect(defaultDatabase.items.length).toBeGreaterThanOrEqual(100);
+    expect(defaultDatabase.summoners.length).toBeGreaterThanOrEqual(8);
+
+    const jinx = defaultDatabase.championById.get('Jinx');
+    expect(jinx).toBeDefined();
+    expect(jinx?.name).toBe('金克丝');
+    expect(jinx?.damageType).toBe('ad');
+  });
+});
+
+describe('Offline Augment 3-Pick-1 Scoring & Combo Synergy Engine', () => {
+  it('ranks marksman crit/range augments well above enchanter augments for Jinx', () => {
+    const jinx = defaultDatabase.championById.get('Jinx')!;
+    const scopier = defaultDatabase.augments.find((a) => a.apiName === 'ARAM_ScopierWeapons')!;
+    const critRhythm = defaultDatabase.augments.find((a) => a.apiName === 'CriticalRhythm')!;
+    const allForYou = defaultDatabase.augments.find((a) => a.apiName === 'ARAM_AllForYou')!;
+
+    const result = evaluateAugmentChoices({
+      champion: jinx,
+      offeredAugments: [allForYou, critRhythm, scopier],
+      pickedAugments: [],
+      db: defaultDatabase,
+    });
+
+    expect(result.recommendations[0].augment.apiName).toBe('ARAM_ScopierWeapons');
+    expect(result.recommendations[2].augment.apiName).toBe('ARAM_AllForYou');
+    expect(result.recommendations[0].score).toBeGreaterThan(result.recommendations[2].score + 15);
+    expect(result.rerollAdvice.shouldReroll).toBe(false);
+  });
+
+  it('dynamically boosts crit augments for an AP mage after Jeweled Gauntlet (珠光护手) is picked', () => {
+    const lux = defaultDatabase.championById.get('Lux')!;
+    const jeweled = defaultDatabase.augments.find(
+      (a) => /JeweledGauntlet/i.test(a.apiName) || a.name.includes('珠光护手')
+    );
+    const critCard = defaultDatabase.augments.find((a) => a.apiName === 'CriticalRhythm')!;
+
+    if (jeweled) {
+      const before = evaluateAugmentChoices({
+        champion: lux,
+        offeredAugments: [critCard],
+        pickedAugments: [],
+        db: defaultDatabase,
+      }).recommendations[0];
+
+      const after = evaluateAugmentChoices({
+        champion: lux,
+        offeredAugments: [critCard],
+        pickedAugments: [jeweled],
+        db: defaultDatabase,
+      }).recommendations[0];
+
+      expect(after.score).toBeGreaterThan(before.score + 10);
+      expect(after.synergyTags).toContain('珠光法暴联动');
+    }
+  });
+
+  it('ranks full 244 augments for any champion without NaN or out-of-range scores', () => {
+    const ornn = defaultDatabase.championById.get('Ornn')!;
+    const ranked = rankAllAugmentsForChampion(ornn, defaultDatabase);
+    expect(ranked.length).toBe(defaultDatabase.augments.length);
+    for (const item of ranked) {
+      expect(Number.isFinite(item.score)).toBe(true);
+      expect(item.score).toBeGreaterThanOrEqual(35);
+      expect(item.score).toBeLessThanOrEqual(99);
+    }
+  });
+});
+
+describe('Dynamic Augment-Aware Build Engine', () => {
+  it('promotes linked upgrade item (升级：无尽之刃) to core slot 1 and recommends anti-heal vs healers', () => {
+    const jinx = defaultDatabase.championById.get('Jinx')!;
+    const upgradeIe = defaultDatabase.augments.find((a) => a.apiName === 'ARAM_Upgrade_IE')!;
+    const soraka = defaultDatabase.championById.get('Soraka')!;
+    const mundo = defaultDatabase.championById.get('DrMundo')!;
+    const ornn = defaultDatabase.championById.get('Ornn')!;
+
+    const build = recommendBuild({
+      champion: jinx,
+      pickedAugments: [upgradeIe],
+      enemyChampions: [soraka, mundo, ornn],
+      db: defaultDatabase,
+    });
+
+    expect(build.coreItems[0].item.id).toBe('3031'); // 无尽之刃
+    expect(build.coreItems[0].forcedByAugment).toBe(upgradeIe.name);
+    expect(build.situationalItems.some((s) => s.item.traits.includes('antiHeal'))).toBe(true);
+  });
+});
+
+describe('Champ Select Advisor', () => {
+  it('warns about missing frontline and highlights tank bench swap gap-filler', () => {
+    const simCs = createSimulatorChampSelect(defaultDatabase);
+    const advice = evaluateChampSelect(simCs, defaultDatabase);
+    expect(advice.compSummary.tankCount).toBe(0);
+    expect(advice.compSummary.warnings.length).toBeGreaterThan(0);
+    expect(advice.benchSuggestions[0].fillsGap).toBe(true);
+  });
+});
+
+describe('Offline Chinese OCR Fuzzy Augment Matcher', () => {
+  it('recovers official KIWI augments from noisy/misread Chinese OCR strings', () => {
+    const cases: Array<[string, string]> = [
+      ['更方用的描准镜', '更万用的瞄准镜'],
+      ['白银 升级收集着', '升级：收集者'],
+      ['暴击津动', '暴击律动'],
+      ['物理传魔法', '物理转魔法'],
+      ['[新] 蛋白粉奶昔', '蛋白粉奶昔'],
+    ];
+
+    for (const [noisy, expected] of cases) {
+      const res = matchAugmentFromOcrText(noisy, defaultDatabase.augments);
+      expect(res.best).not.toBeNull();
+      expect(res.best?.augment.name).toBe(expected);
+      expect(res.best!.confidence).toBeGreaterThanOrEqual(0.65);
+    }
+  });
+});
+
+describe('Multi-Resolution Calibration Geometry', () => {
+  it('generates horizontally symmetric, in-bounds title boxes across 1080p, 2K, 16:10, and 21:9 ultrawide', () => {
+    const resolutions: Array<[number, number]> = [
+      [1920, 1080],
+      [2560, 1440],
+      [3840, 2160],
+      [2560, 1600],
+      [3440, 1440],
+    ];
+
+    for (const [w, h] of resolutions) {
+      const cal = computePresetCalibration(w, h);
+      expect(cal.slots.length).toBe(3);
+
+      const p0 = normalizedToPixels(cal.slots[0], w, h);
+      const p1 = normalizedToPixels(cal.slots[1], w, h);
+      const p2 = normalizedToPixels(cal.slots[2], w, h);
+
+      // Center slot should sit centered horizontally on screen
+      const centerMid = p1.x + p1.width / 2;
+      expect(Math.abs(centerMid - w / 2)).toBeLessThanOrEqual(3);
+
+      // Left and right slots should be strictly ordered and symmetric around center
+      expect(p0.x + p0.width).toBeLessThan(p1.x);
+      expect(p1.x + p1.width).toBeLessThan(p2.x);
+      const leftDist = (p1.x + p1.width / 2) - (p0.x + p0.width / 2);
+      const rightDist = (p2.x + p2.width / 2) - (p1.x + p1.width / 2);
+      expect(Math.abs(leftDist - rightDist)).toBeLessThanOrEqual(4);
+    }
+  });
+});
+
+describe('China WeGame LCU Command-Line & Lockfile Parser', () => {
+  it('extracts port, token, and Chinese install path from WeGame LeagueClientUx command line', () => {
+    const wegameCmd =
+      '"D:\\WeGameApps\\英雄联盟\\LeagueClient\\LeagueClientUx.exe" "--riotclient-auth-token=abc" "--app-port=54321" "--remoting-auth-token=My_Token-9988" "--install-directory=D:\\WeGameApps\\英雄联盟\\LeagueClient"';
+    const creds = parseLeagueClientCommandLine(wegameCmd);
+    expect(creds).not.toBeNull();
+    expect(creds?.port).toBe(54321);
+    expect(creds?.password).toBe('My_Token-9988');
+    expect(creds?.installDir).toContain('英雄联盟');
+  });
+
+  it('parses standard LCU lockfile content', () => {
+    const creds = parseLockfileContent('LeagueClient:12345:61234:SecretPass_123:https');
+    expect(creds).toEqual({
+      port: 61234,
+      password: 'SecretPass_123',
+      protocol: 'https',
+    });
+  });
+});
+
+describe('Post-Match Analyzer & Personal History Aggregator', () => {
+  it('computes match grade and aggregates personal win rate & augment history', () => {
+    const seed = createSeedHistory(defaultDatabase);
+    const analysis = analyzePostMatch(seed[0], defaultDatabase);
+    expect(analysis.score).toBeGreaterThanOrEqual(75);
+    expect(analysis.dpm).toBeGreaterThan(2000);
+
+    const summary = aggregateHistoryStats(seed);
+    expect(summary.totalGames).toBe(3);
+    expect(summary.wins).toBe(2);
+    expect(summary.winRate).toBe(67);
+    expect(summary.topAugments.length).toBeGreaterThan(0);
+  });
+});

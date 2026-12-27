@@ -1,0 +1,45 @@
+import { contextBridge, ipcRenderer } from 'electron';
+import type {
+  AppSettings,
+  GamePhase,
+  HexPilotAPI,
+  HexPilotStateSnapshot,
+  NormalizedRect,
+  PostMatchRecord,
+} from '../src/types/game';
+
+const api: HexPilotAPI = {
+  isElectron: true,
+  getState: () => ipcRenderer.invoke('hexpilot:get-state'),
+  onStateUpdate: (cb: (state: HexPilotStateSnapshot) => void) => {
+    const listener = (_event: Electron.IpcRendererEvent, state: HexPilotStateSnapshot) => cb(state);
+    ipcRenderer.on('hexpilot:state-updated', listener);
+    return () => ipcRenderer.removeListener('hexpilot:state-updated', listener);
+  },
+  updateSettings: (partial: Partial<AppSettings>) =>
+    ipcRenderer.invoke('hexpilot:update-settings', partial),
+  toggleOverlay: (visible?: boolean) => ipcRenderer.invoke('hexpilot:toggle-overlay', visible),
+  setOverlayClickThrough: (enabled: boolean) =>
+    ipcRenderer.invoke('hexpilot:set-click-through', enabled),
+  openCalibrationOverlay: () => ipcRenderer.invoke('hexpilot:open-calibration'),
+  closeCalibrationOverlay: () => ipcRenderer.invoke('hexpilot:close-calibration'),
+  captureScreenForCalibration: () => ipcRenderer.invoke('hexpilot:capture-calibration-screen'),
+  triggerOcrScan: (overrideSlots?: [NormalizedRect, NormalizedRect, NormalizedRect]) =>
+    ipcRenderer.invoke('hexpilot:trigger-ocr-scan', overrideSlots),
+  recognizeImageDataUrls: (slotDataUrls: [string, string, string]) =>
+    ipcRenderer.invoke('hexpilot:recognize-data-urls', slotDataUrls),
+  confirmPickedAugment: (augmentId: number) =>
+    ipcRenderer.invoke('hexpilot:confirm-picked-augment', augmentId),
+  removePickedAugment: (augmentId: number) =>
+    ipcRenderer.invoke('hexpilot:remove-picked-augment', augmentId),
+  setOfferedAugments: (augmentIds: number[]) =>
+    ipcRenderer.invoke('hexpilot:set-offered-augments', augmentIds),
+  setSimulatorMode: (enabled: boolean, phase?: GamePhase) =>
+    ipcRenderer.invoke('hexpilot:set-simulator-mode', enabled, phase),
+  updateSimulatorState: (patch) => ipcRenderer.invoke('hexpilot:update-simulator-state', patch),
+  saveMatchRecord: (record: PostMatchRecord) =>
+    ipcRenderer.invoke('hexpilot:save-match-record', record),
+  syncOfficialData: () => ipcRenderer.invoke('hexpilot:sync-official-data'),
+};
+
+contextBridge.exposeInMainWorld('hexpilot', api);

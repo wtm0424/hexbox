@@ -1,0 +1,83 @@
+[
+  {
+    "id": "SummonerBarrier",
+    "shortKey": "Barrier",
+    "key": 21,
+    "name": "屏障",
+    "description": "获得一个临时护盾。",
+    "cooldown": 180,
+    "iconUrl": "https://ddragon.leagueoflegends.com/cdn/16.24.1/img/spell/SummonerBarrier.png"
+  },
+  {
+    "id": "SummonerBoost",
+    "shortKey": "Cleanse",
+    "key": 1,
+    "name": "净化",
+    "description": "移除身上的所有限制效果（压制效果和击飞效果除外）和召唤师技能的减益效果，并提供韧性。",
+    "cooldown": 240,
+    "iconUrl": "https://ddragon.leagueoflegends.com/cdn/16.24.1/img/spell/SummonerBoost.png"
+  },
+  {
+    "id": "SummonerDot",
+    "shortKey": "Ignite",
+    "key": 14,
+    "name": "引燃",
+    "description": "对目标敌方英雄造成持续真实伤害并在持续期间降低目标受到的治疗效果。",
+    "cooldown": 180,
+    "iconUrl": "https://ddragon.leagueoflegends.com/cdn/16.24.1/img/spell/SummonerDot.png"
+  },
+  {
+    "id": "SummonerExhaust",
+    "shortKey": "Exhaust",
+    "key": 3,
+    "name": "虚弱",
+    "description": "使目标敌方英雄减速并将其造成的伤害削减。",
+    "cooldown": 240,
+    "iconUrl": "https://ddragon.leagueoflegends.com/cdn/16.24.1/img/spell/SummonerExhaust.png"
+  },
+  {
+    "id": "SummonerFlash",
+    "shortKey": "Flash",
+    "key": 4,
+    "name": "闪现",
+    "description": "使你朝着你的指针位置瞬间传送一小段距离。",
+    "cooldown": 300,
+    "iconUrl": "https://ddragon.leagueoflegends.com/cdn/16.24.1/img/spell/SummonerFlash.png"
+  },
+  {
+    "id": "SummonerHaste",
+    "shortKey": "Ghost",
+    "key": 6,
+    "name": "幽灵疾步",
+    "description": "在期间内获得移动速度并无视单位的碰撞体积。",
+    "cooldown": 240,
+    "iconUrl": "https://ddragon.leagueoflegends.com/cdn/16.24.1/img/spell/SummonerHaste.png"
+  },
+  {
+    "id": "SummonerHeal",
+    "shortKey": "Heal",
+    "key": 7,
+    "name": "治疗术",
+    "description": "为你和目标友军英雄回复生命值，并为你和目标友军英雄提供移动速度。",
+    "cooldown": 240,
+    "iconUrl": "https://ddragon.leagueoflegends.com/cdn/16.24.1/img/spell/SummonerHeal.png"
+  },
+  {
+    "id": "SummonerMana",
+    "shortKey": "Clarity",
+    "key": 13,
+    "name": "清晰术",
+    "description": "回复你和友方英雄的法力值。",
+    "cooldown": 240,
+    "iconUrl": "https://ddragon.leagueoflegends.com/cdn/16.24.1/img/spell/SummonerMana.png"
+  },
+  {
+    "id": "SummonerSnowball",
+    "shortKey": "Mark",
+    "key": 32,
+    "name": "标记",
+    "description": "沿直线扔出一个雪球。如果雪球命中了一个敌人，那么这个敌人会被【标记】，提供真实视野，并且你的英雄接下来可以快速突进到被【标记】的目标旁边。",
+    "cooldown": 80,
+    "iconUrl": "https://ddragon.leagueoflegends.com/cdn/16.24.1/img/spell/SummonerSnowball.png"
+  }
+]

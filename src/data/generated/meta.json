@@ -1,0 +1,19 @@
+{
+  "patch": "16.24.1",
+  "syncedAt": "2026-12-27T11:23:41.226Z",
+  "source": "Riot Data Dragon + CommunityDragon (zh_CN)",
+  "augmentCount": 244,
+  "championCount": 173,
+  "itemCount": 115,
+  "mayhemQueueIds": [
+    2400,
+    2401,
+    2403,
+    2405,
+    2410,
+    2450,
+    3240,
+    3270,
+    3280
+  ]
+}

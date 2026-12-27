@@ -1,0 +1,29 @@
+appId: com.hexpilot.aram-mayhem
+productName: HexPilot
+copyright: Copyright © 2026 HexPilot Contributors
+directories:
+  output: release
+files:
+  - dist/**/*
+  - dist-electron/**/*
+  - electron/scripts/winrt-ocr.ps1
+  - package.json
+asarUnpack:
+  - electron/scripts/winrt-ocr.ps1
+win:
+  icon: build/icon.ico
+  target:
+    - target: nsis
+      arch:
+        - x64
+    - target: portable
+      arch:
+        - x64
+  artifactName: '${productName}-${version}-win-${arch}-${target}.${ext}'
+nsis:
+  oneClick: false
+  allowToChangeInstallationDirectory: true
+  createDesktopShortcut: true
+  createStartMenuShortcut: true
+  shortcutName: HexPilot 海克斯大乱斗助手
+  language: '2052'
