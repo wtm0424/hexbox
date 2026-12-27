@@ -20,6 +20,8 @@ const api: HexPilotAPI = {
     ipcRenderer.invoke('hexpilot:update-settings', partial),
   pickGameDirectory: () => ipcRenderer.invoke('hexpilot:pick-game-dir'),
   retryLcuConnect: () => ipcRenderer.invoke('hexpilot:retry-lcu'),
+  lookupPlayerHistory: (params) => ipcRenderer.invoke('hexpilot:lookup-player-history', params),
+  fetchLiveTenPlayerScout: () => ipcRenderer.invoke('hexpilot:fetch-live-scout'),
   toggleOverlay: (visible?: boolean) => ipcRenderer.invoke('hexpilot:toggle-overlay', visible),
   setOverlayClickThrough: (enabled: boolean) =>
     ipcRenderer.invoke('hexpilot:set-click-through', enabled),

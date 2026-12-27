@@ -259,6 +259,95 @@ export interface OcrScanResponse {
   capturedPreviewDataUrl?: string;
 }
 
+export interface MatchParticipantDetail {
+  puuid: string;
+  riotId: string;
+  teamId: number;
+  championId: number;
+  win: boolean;
+  kills: number;
+  deaths: number;
+  assists: number;
+  damageDealt: number;
+  damageTaken: number;
+  healingDone: number;
+  goldEarned: number;
+  cs: number;
+  itemIds: string[];
+  augmentIds: number[];
+}
+
+export interface DetailedMatch {
+  gameId: string;
+  gameCreation: number;
+  gameDurationSec: number;
+  queueId: number;
+  queueName: string;
+  isMayhem: boolean;
+  source: 'sgp' | 'lcu' | 'demo';
+  me: MatchParticipantDetail;
+  participants: MatchParticipantDetail[];
+}
+
+export interface SummonerOverview {
+  puuid: string;
+  gameName: string;
+  tagLine: string;
+  displayName: string;
+  summonerLevel: number;
+  profileIconId: number;
+  platformId?: string;
+  serverName?: string;
+  soloRank?: string;
+  flexRank?: string;
+}
+
+export interface PlayerLookupStats {
+  totalGames: number;
+  wins: number;
+  winRate: number;
+  avgKda: string;
+  avgDpm: number;
+  streak: number;
+  topChampions: Array<{ championId: number; games: number; wins: number; winRate: number }>;
+  topAugments: Array<{ augmentId: number; games: number; wins: number; winRate: number }>;
+}
+
+export interface PlayerMatchLookupResult {
+  ok: boolean;
+  error?: string;
+  channel: 'sgp' | 'lcu' | 'demo';
+  serverName?: string;
+  summoner?: SummonerOverview;
+  matches: DetailedMatch[];
+  stats?: PlayerLookupStats;
+  hasMore: boolean;
+}
+
+export interface LiveScoutPlayer {
+  puuid: string;
+  riotId: string;
+  team: 'ally' | 'enemy';
+  championId: number;
+  recentGames: number;
+  recentWinRate: number;
+  mayhemGames: number;
+  mayhemWinRate: number;
+  avgKda: string;
+  streak: number;
+  badge: string;
+  topChampionIds: number[];
+}
+
+export interface LiveTenPlayerScoutResult {
+  ok: boolean;
+  error?: string;
+  channel: 'sgp' | 'lcu' | 'demo';
+  allies: LiveScoutPlayer[];
+  enemies: LiveScoutPlayer[];
+  updatedAt: string;
+}
+
 export interface HexPilotStateSnapshot {
   connection: ConnectionStatus;
   champSelect: ChampSelectState | null;
@@ -275,6 +364,13 @@ export interface HexPilotAPI {
   updateSettings: (partial: Partial<AppSettings>) => Promise<AppSettings>;
   pickGameDirectory: () => Promise<string | null>;
   retryLcuConnect: () => Promise<void>;
+  lookupPlayerHistory: (params: {
+    query?: string; // empty = current logged-in self; "name#tag", plain name, or "puuid:..."
+    start?: number;
+    count?: number;
+    mayhemOnly?: boolean;
+  }) => Promise<PlayerMatchLookupResult>;
+  fetchLiveTenPlayerScout: () => Promise<LiveTenPlayerScoutResult>;
   toggleOverlay: (visible?: boolean) => Promise<boolean>;
   setOverlayClickThrough: (enabled: boolean) => Promise<boolean>;
   openCalibrationOverlay: () => Promise<void>;

@@ -4,6 +4,8 @@ import { defaultDatabase } from '../src/data/database';
 import { computePresetCalibration } from '../src/engine/calibration';
 import {
   createDefaultSettings,
+  createDemoLiveScout,
+  createDemoPlayerLookup,
   createSeedHistory,
   createSimulatorChampSelect,
   createSimulatorLiveMatch,
@@ -21,6 +23,7 @@ import type {
 import { LcuService } from './services/lcuService';
 import { LiveClientService } from './services/liveClientService';
 import { OcrService } from './services/ocrService';
+import { MatchQueryService } from './services/sgpService';
 import { StorageService } from './services/storageService';
 
 const isDev = !app.isPackaged && Boolean(process.env.VITE_DEV_SERVER_URL || process.env.NODE_ENV === 'development');
@@ -406,6 +409,26 @@ function setupIpc(): void {
     broadcastState();
   });
 
+  ipcMain.handle(
+    'hexpilot:lookup-player-history',
+    async (
+      _evt,
+      params: { query?: string; start?: number; count?: number; mayhemOnly?: boolean }
+    ) => {
+      if (simulatorActive && !lcuConnected) {
+        return createDemoPlayerLookup(defaultDatabase, params?.query, Boolean(params?.mayhemOnly));
+      }
+      return matchQueryService.lookupPlayerHistory(params || {});
+    }
+  );
+
+  ipcMain.handle('hexpilot:fetch-live-scout', async () => {
+    if (simulatorActive && !lcuConnected) {
+      return createDemoLiveScout(defaultDatabase);
+    }
+    return matchQueryService.fetchLiveTenPlayerScout();
+  });
+
   ipcMain.handle('hexpilot:toggle-overlay', async (_evt, visible?: boolean) => {
     settings.overlayVisible = visible ?? !settings.overlayVisible;
     if (!overlayWindow || overlayWindow.isDestroyed()) {
@@ -562,6 +585,8 @@ const lcuService = new LcuService(defaultDatabase.meta.patch, {
     broadcastState();
   },
 });
+
+const matchQueryService = new MatchQueryService(lcuService);
 
 const liveClientService = new LiveClientService(defaultDatabase, (connected, patchData) => {
   liveClientConnected = connected;

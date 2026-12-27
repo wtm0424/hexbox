@@ -13,6 +13,14 @@ import {
   parseLockfileContent,
   parseRegistryInstallPath,
 } from '../electron/services/lcuService';
+import {
+  getQueueMeta,
+  parseLcuGame,
+  parseSgpGame,
+  parseSummonerSearchQuery,
+  resolveTencentSgpServer,
+  summarizePlayerMatches,
+} from '../electron/services/sgpService';
 
 describe('Offline Official Patch 16.24.1 zh_CN Database', () => {
   it('loads all 244 KIWI augments, 170+ champions, clean Howling Abyss items, and ARAM summoners', () => {
@@ -199,6 +207,129 @@ HKEY_CURRENT_USER\\Software\\Tencent\\LOL
     const candidates = buildCandidateLockfiles(installDir!);
     expect(candidates).toContain('E:\\Games\\英雄联盟\\LeagueClient\\lockfile');
     expect(candidates).toContain('E:\\Games\\英雄联盟\\lockfile');
+  });
+});
+
+describe('China SGP & LCU Match Lookup Engine', () => {
+  it('resolves Tencent China SGP clusters including prefixed and legacy server IDs', () => {
+    expect(resolveTencentSgpServer('HN1')?.serverName).toBe('艾欧尼亚');
+    expect(resolveTencentSgpServer('TENCENT_HN10')?.baseUrl).toContain('hn10-k8s-sgp.lol.qq.com:21019');
+    expect(resolveTencentSgpServer('NJ100')?.serverName).toBe('联盟一区');
+    expect(resolveTencentSgpServer('BGP2')?.serverName).toBe('峡谷之巅');
+    expect(resolveTencentSgpServer('HN2')?.platformKey).toBe('TENCENT_NJ100');
+    expect(resolveTencentSgpServer('UNKNOWN_REGION')).toBeNull();
+  });
+
+  it('classifies ARAM Mayhem and standard queues accurately', () => {
+    expect(getQueueMeta(2400)).toEqual({ name: '海克斯大乱斗', isMayhem: true });
+    expect(getQueueMeta(2410)).toEqual({ name: '海克斯大乱斗 巅峰赛', isMayhem: true });
+    expect(getQueueMeta(450)).toEqual({ name: '极地大乱斗', isMayhem: false });
+  });
+
+  it('parses self, Riot ID (ASCII and full-width hash), PUUID, and plain name queries', () => {
+    expect(parseSummonerSearchQuery('')).toEqual({ type: 'self' });
+    expect(parseSummonerSearchQuery('破晓狙击手#1024')).toEqual({
+      type: 'riotId',
+      gameName: '破晓狙击手',
+      tagLine: '1024',
+    });
+    expect(parseSummonerSearchQuery('极地老法师＃8888')).toEqual({
+      type: 'riotId',
+      gameName: '极地老法师',
+      tagLine: '8888',
+    });
+    expect(parseSummonerSearchQuery('puuid:abc-123')).toEqual({
+      type: 'puuid',
+      puuid: 'abc-123',
+    });
+    expect(parseSummonerSearchQuery('纯名字查询')).toEqual({
+      type: 'name',
+      name: '纯名字查询',
+    });
+  });
+
+  it('normalizes 10-player China SGP SUMMARY matches and LCU fallback games with augments and summarizes stats', () => {
+    const sgpRaw = {
+      json: {
+        gameId: 99001122,
+        gameCreation: Date.now() - 1800_000,
+        gameDuration: 960,
+        queueId: 2400,
+        participants: Array.from({ length: 10 }, (_, idx) => ({
+          puuid: `p-${idx}`,
+          riotIdGameName: `玩家${idx}`,
+          riotIdTagline: `100${idx}`,
+          teamId: idx < 5 ? 100 : 200,
+          championId: idx === 0 ? 222 : 103 + idx,
+          win: idx < 5,
+          kills: idx === 0 ? 18 : 6,
+          deaths: idx === 0 ? 4 : 7,
+          assists: idx === 0 ? 14 : 9,
+          totalDamageDealtToChampions: idx === 0 ? 48000 : 22000,
+          totalDamageTaken: 16000,
+          totalHeal: 2500,
+          goldEarned: 15800,
+          totalMinionsKilled: 40,
+          neutralMinionsKilled: 0,
+          item0: 3031,
+          item1: 3094,
+          item2: 3006,
+          item3: 0,
+          playerAugment1: 484,
+          playerAugment2: 240,
+          playerAugment3: 0,
+        })),
+      },
+    };
+
+    const parsedSgp = parseSgpGame(sgpRaw, 'p-0');
+    expect(parsedSgp).not.toBeNull();
+    expect(parsedSgp?.source).toBe('sgp');
+    expect(parsedSgp?.isMayhem).toBe(true);
+    expect(parsedSgp?.participants.length).toBe(10);
+    expect(parsedSgp?.me.riotId).toBe('玩家0#1000');
+    expect(parsedSgp?.me.itemIds).toEqual(['3031', '3094', '3006']);
+    expect(parsedSgp?.me.augmentIds).toEqual([484, 240]);
+
+    const lcuRaw = {
+      gameId: 99001123,
+      gameCreation: Date.now() - 3600_000,
+      gameDuration: 900,
+      queueId: 2400,
+      participantIdentities: [
+        { participantId: 1, player: { puuid: 'p-0', gameName: '玩家0', tagLine: '1000' } },
+      ],
+      participants: [
+        {
+          participantId: 1,
+          teamId: 100,
+          championId: 222,
+          stats: {
+            win: false,
+            kills: 10,
+            deaths: 6,
+            assists: 12,
+            totalDamageDealtToChampions: 30000,
+            totalDamageTaken: 14000,
+            item0: 3031,
+            playerAugment1: 484,
+          },
+        },
+      ],
+    };
+
+    const parsedLcu = parseLcuGame(lcuRaw, 'p-0');
+    expect(parsedLcu).not.toBeNull();
+    expect(parsedLcu?.source).toBe('lcu');
+    expect(parsedLcu?.me.augmentIds).toEqual([484]);
+
+    const summary = summarizePlayerMatches([parsedSgp!, parsedLcu!]);
+    expect(summary.totalGames).toBe(2);
+    expect(summary.wins).toBe(1);
+    expect(summary.winRate).toBe(50);
+    expect(summary.streak).toBe(1);
+    expect(summary.topChampions[0].championId).toBe(222);
+    expect(summary.topAugments[0]).toEqual({ augmentId: 484, games: 2, wins: 1, winRate: 50 });
   });
 });
 

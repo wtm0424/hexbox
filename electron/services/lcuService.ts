@@ -334,6 +334,14 @@ export class LcuService {
     }
   }
 
+  isConnected(): boolean {
+    return this.connected && this.creds !== null;
+  }
+
+  async apiGet<T = unknown>(endpoint: string): Promise<T> {
+    return this.request<T>(endpoint);
+  }
+
   async forceReconnect(): Promise<void> {
     this.disconnect();
     await this.tick();

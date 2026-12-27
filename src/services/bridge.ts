@@ -1,6 +1,8 @@
 import { defaultDatabase } from '../data/database';
 import {
   createDefaultSettings,
+  createDemoLiveScout,
+  createDemoPlayerLookup,
   createSeedHistory,
   createSimulatorChampSelect,
   createSimulatorLiveMatch,
@@ -100,6 +102,12 @@ function createWebFallbackBridge(): HexPilotAPI {
     },
     async retryLcuConnect() {
       emit();
+    },
+    async lookupPlayerHistory(params) {
+      return createDemoPlayerLookup(defaultDatabase, params.query, Boolean(params.mayhemOnly));
+    },
+    async fetchLiveTenPlayerScout() {
+      return createDemoLiveScout(defaultDatabase);
     },
     async toggleOverlay(visible) {
       settings.overlayVisible = visible ?? !settings.overlayVisible;

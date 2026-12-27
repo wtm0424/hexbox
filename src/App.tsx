@@ -8,6 +8,7 @@ import {
   History,
   LayoutDashboard,
   Layers,
+  Search,
 } from 'lucide-react';
 import { defaultDatabase } from './data/database';
 import { getBridge } from './services/bridge';
@@ -17,9 +18,10 @@ import { DatabaseView } from './components/DatabaseView';
 import { FullscreenCalibration } from './components/FullscreenCalibration';
 import { HistoryView } from './components/HistoryView';
 import { LiveCompanionView } from './components/LiveCompanionView';
+import { MatchLookupView, type LookupNavigationTarget } from './components/MatchLookupView';
 import { OverlayHud } from './components/OverlayHud';
 
-type MainTab = 'live' | 'database' | 'history' | 'calibration';
+type MainTab = 'live' | 'lookup' | 'database' | 'history' | 'calibration';
 
 function getWindowRoute(): 'main' | 'overlay' | 'calibration' {
   const hash = window.location.hash.replace(/^#\/?/, '').toLowerCase();
@@ -32,6 +34,7 @@ export function App() {
   const bridge = useMemo(() => getBridge(), []);
   const [route, setRoute] = useState<'main' | 'overlay' | 'calibration'>(getWindowRoute);
   const [tab, setTab] = useState<MainTab>('live');
+  const [lookupTarget, setLookupTarget] = useState<LookupNavigationTarget>({ mode: 'player', nonce: 0 });
   const [state, setState] = useState<HexPilotStateSnapshot | null>(null);
   const [showEmbeddedOverlay, setShowEmbeddedOverlay] = useState(false);
   const [toast, setToast] = useState<string | null>(null);
@@ -98,8 +101,9 @@ export function App() {
 
   const tabTitles: Record<MainTab, string> = {
     live: '实时对局与三选一决策',
+    lookup: '国服战绩查询（SGP + LCU）',
     database: '英雄与海克斯离线图鉴',
-    history: '赛后复盘与个人战绩库',
+    history: '本地赛后复盘记录',
     calibration: '屏幕框选校准与设置',
   };
 
@@ -124,6 +128,16 @@ export function App() {
           >
             <LayoutDashboard size={16} />
             <span>实时对局助手</span>
+          </button>
+          <button
+            className={`nav-item ${tab === 'lookup' ? 'active' : ''}`}
+            onClick={() => {
+              setLookupTarget((prev) => ({ mode: 'player', query: '', nonce: prev.nonce + 1 }));
+              setTab('lookup');
+            }}
+          >
+            <Search size={16} />
+            <span>战绩查询 / 10人</span>
           </button>
           <button
             className={`nav-item ${tab === 'database' ? 'active' : ''}`}
@@ -290,6 +304,28 @@ export function App() {
                   state={state}
                   db={defaultDatabase}
                   bridge={bridge}
+                  onShowToast={showToast}
+                  onLookupPlayer={(puuid, riotId) => {
+                    const usePuuid = Boolean(puuid && !puuid.startsWith('sim-') && !puuid.startsWith('demo-'));
+                    setLookupTarget((prev) => ({
+                      mode: 'player',
+                      query: usePuuid ? `puuid:${puuid}` : riotId,
+                      displayLabel: riotId,
+                      nonce: prev.nonce + 1,
+                    }));
+                    setTab('lookup');
+                  }}
+                  onOpenLiveScout={() => {
+                    setLookupTarget((prev) => ({ mode: 'scout', nonce: prev.nonce + 1 }));
+                    setTab('lookup');
+                  }}
+                />
+              )}
+              {tab === 'lookup' && (
+                <MatchLookupView
+                  db={defaultDatabase}
+                  bridge={bridge}
+                  initialTarget={lookupTarget}
                   onShowToast={showToast}
                 />
               )}

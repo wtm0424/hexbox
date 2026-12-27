@@ -29,9 +29,18 @@ interface Props {
   db: GameDatabase;
   bridge: HexPilotAPI;
   onShowToast: (msg: string) => void;
+  onLookupPlayer?: (puuid: string, riotId: string) => void;
+  onOpenLiveScout?: () => void;
 }
 
-export const LiveCompanionView: React.FC<Props> = ({ state, db, bridge, onShowToast }) => {
+export const LiveCompanionView: React.FC<Props> = ({
+  state,
+  db,
+  bridge,
+  onShowToast,
+  onLookupPlayer,
+  onOpenLiveScout,
+}) => {
   const [scanning, setScanning] = useState(false);
   const [slotPickerIndex, setSlotPickerIndex] = useState<number | null>(null);
   const [slotSearch, setSlotSearch] = useState('');
@@ -360,7 +369,17 @@ export const LiveCompanionView: React.FC<Props> = ({ state, db, bridge, onShowTo
                 <Users size={16} color="var(--teal)" />
                 队友近期表现
               </div>
-              <span className="panel-subtitle">读取自本机 LCU 战绩接口</span>
+              {onOpenLiveScout ? (
+                <button
+                  className="btn btn-subtle btn-sm"
+                  style={{ padding: '3px 8px', fontSize: 11.5 }}
+                  onClick={onOpenLiveScout}
+                >
+                  查本局 10 人
+                </button>
+              ) : (
+                <span className="panel-subtitle">读取自国服 SGP / LCU</span>
+              )}
             </div>
 
             <div className="stack" style={{ gap: 10 }}>
@@ -375,7 +394,22 @@ export const LiveCompanionView: React.FC<Props> = ({ state, db, bridge, onShowTo
                     />
                     <div style={{ flex: 1, minWidth: 0 }}>
                       <div className="row-wrap" style={{ justifyContent: 'space-between', gap: 6 }}>
-                        <span style={{ fontSize: 13, fontWeight: 700 }}>{tm.summonerName}</span>
+                        {onLookupPlayer ? (
+                          <button
+                            style={{
+                              fontSize: 13,
+                              fontWeight: 700,
+                              color: 'var(--text-primary)',
+                              textAlign: 'left',
+                            }}
+                            title="点击查询该队友完整战绩"
+                            onClick={() => onLookupPlayer(tm.puuid, tm.summonerName)}
+                          >
+                            {tm.summonerName}
+                          </button>
+                        ) : (
+                          <span style={{ fontSize: 13, fontWeight: 700 }}>{tm.summonerName}</span>
+                        )}
                         <span
                           className={`tag-chip ${
                             tm.streak >= 3 ? 'good' : tm.streak <= -3 ? 'warn' : ''
@@ -728,6 +762,15 @@ export const LiveCompanionView: React.FC<Props> = ({ state, db, bridge, onShowTo
                     <Shield size={16} color="var(--coral)" />
                     本局敌方阵容特征
                   </div>
+                  {onOpenLiveScout && (
+                    <button
+                      className="btn btn-subtle btn-sm"
+                      style={{ padding: '3px 8px', fontSize: 11.5 }}
+                      onClick={onOpenLiveScout}
+                    >
+                      查 10 人战绩
+                    </button>
+                  )}
                 </div>
                 <div className="stack" style={{ gap: 8 }}>
                   {enemyChampions.map((ec) => (
