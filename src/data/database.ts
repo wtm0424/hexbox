@@ -24,6 +24,7 @@ export interface GameDatabase {
   championById: Map<string, Champion>;
   itemById: Map<string, GameItem>;
   summonerByShortKey: Map<string, SummonerSpell>;
+  summonerByKey: Map<number, SummonerSpell>;
 }
 
 export function createDatabase(data: {
@@ -55,8 +56,10 @@ export function createDatabase(data: {
   }
 
   const summonerByShortKey = new Map<string, SummonerSpell>();
+  const summonerByKey = new Map<number, SummonerSpell>();
   for (const spell of data.summoners) {
     summonerByShortKey.set(spell.shortKey, spell);
+    summonerByKey.set(spell.key, spell);
   }
 
   return {
@@ -68,6 +71,7 @@ export function createDatabase(data: {
     championById,
     itemById,
     summonerByShortKey,
+    summonerByKey,
   };
 }
 

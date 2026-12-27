@@ -149,6 +149,7 @@ export function parseSgpGame(
   if (rawParticipants.length === 0) return null;
 
   const queueId = Number(json.queueId || 0);
+  const gameMode = String(json.gameMode || '').toUpperCase();
   const qMeta = getQueueMeta(queueId);
 
   const participants: MatchParticipantDetail[] = rawParticipants.map((p) => {
@@ -157,17 +158,23 @@ export function parseSgpGame(
     return {
       puuid: String(p.puuid || ''),
       riotId: tag ? `${gName}#${tag}` : gName,
+      profileIconId: Number(p.profileIcon || p.profileIconId || 0) || undefined,
       teamId: Number(p.teamId || 100),
       championId: Number(p.championId || 0),
+      champLevel: Number(p.champLevel || 0),
+      spell1Id: Number(p.summoner1Id || p.spell1Id || 0),
+      spell2Id: Number(p.summoner2Id || p.spell2Id || 0),
       win: Boolean(p.win),
       kills: Number(p.kills || 0),
       deaths: Number(p.deaths || 0),
       assists: Number(p.assists || 0),
       damageDealt: Number(p.totalDamageDealtToChampions || 0),
       damageTaken: Number(p.totalDamageTaken || 0),
+      damageSelfMitigated: Number(p.damageSelfMitigated || 0),
       healingDone: Number(p.totalHeal || 0),
       goldEarned: Number(p.goldEarned || 0),
       cs: Number(p.totalMinionsKilled || 0) + Number(p.neutralMinionsKilled || 0),
+      largestMultiKill: Number(p.largestMultiKill || 0),
       itemIds: extractItems(p),
       augmentIds: extractAugments(p),
     };
@@ -178,14 +185,27 @@ export function parseSgpGame(
 
   const rawDuration = Number(json.gameDuration || 0);
   const durationSec = rawDuration > 100000 ? Math.round(rawDuration / 1000) : rawDuration;
+  const hasAugments = participants.some((p) => p.augmentIds.length > 0);
+  const isCustomMayhem =
+    queueId === 0 && (gameMode === 'KIWI' || (hasAugments && Number(json.mapId || 0) === 12));
+  const isMayhem =
+    qMeta.isMayhem ||
+    isCustomMayhem ||
+    (hasAugments && queueId !== 1700 && queueId !== 1710);
+  const earlySurrender = rawParticipants.some((p) => Boolean(p.gameEndedInEarlySurrender));
+  const isRemake =
+    earlySurrender ||
+    durationSec < 240 ||
+    participants.every((p) => p.kills === 0 && p.deaths === 0 && p.assists === 0);
 
   return {
     gameId: String(json.gameId || (rawGame.metadata as Record<string, unknown>)?.match_id || Date.now()),
     gameCreation: Number(json.gameCreation || json.gameStartTimestamp || Date.now()),
-    gameDurationSec: Math.max(60, durationSec),
+    gameDurationSec: Math.max(30, durationSec),
     queueId,
-    queueName: qMeta.name,
-    isMayhem: qMeta.isMayhem || participants.some((p) => p.augmentIds.length > 0 && queueId !== 1700 && queueId !== 1710),
+    queueName: isCustomMayhem ? '海克斯大乱斗(自定义)' : qMeta.name,
+    isMayhem,
+    isRemake,
     source: 'sgp',
     me,
     participants,
@@ -216,6 +236,7 @@ export function parseLcuGame(
   }
 
   const queueId = Number(rawGame.queueId || 0);
+  const gameMode = String(rawGame.gameMode || '').toUpperCase();
   const qMeta = getQueueMeta(queueId);
 
   const participants: MatchParticipantDetail[] = rawParticipants.map((p) => {
@@ -227,17 +248,23 @@ export function parseLcuGame(
     return {
       puuid: String(player.puuid || ''),
       riotId: tag ? `${gName}#${tag}` : gName,
+      profileIconId: Number(player.profileIcon || 0) || undefined,
       teamId: Number(p.teamId || 100),
       championId: Number(p.championId || 0),
+      champLevel: Number(stats.champLevel || 0),
+      spell1Id: Number(p.spell1Id || 0),
+      spell2Id: Number(p.spell2Id || 0),
       win: Boolean(stats.win),
       kills: Number(stats.kills || 0),
       deaths: Number(stats.deaths || 0),
       assists: Number(stats.assists || 0),
       damageDealt: Number(stats.totalDamageDealtToChampions || 0),
       damageTaken: Number(stats.totalDamageTaken || 0),
+      damageSelfMitigated: Number(stats.damageSelfMitigated || 0),
       healingDone: Number(stats.totalHeal || 0),
       goldEarned: Number(stats.goldEarned || 0),
       cs: Number(stats.totalMinionsKilled || 0) + Number(stats.neutralMinionsKilled || 0),
+      largestMultiKill: Number(stats.largestMultiKill || 0),
       itemIds: extractItems(stats),
       augmentIds: extractAugments(stats),
     };
@@ -246,13 +273,30 @@ export function parseLcuGame(
   const me = participants.find((p) => p.puuid === targetPuuid) || participants[0];
   if (!me) return null;
 
+  const durationSec = Math.max(30, Number(rawGame.gameDuration || 600));
+  const hasAugments = participants.some((p) => p.augmentIds.length > 0);
+  const isCustomMayhem =
+    queueId === 0 && (gameMode === 'KIWI' || (hasAugments && Number(rawGame.mapId || 0) === 12));
+  const isMayhem =
+    qMeta.isMayhem ||
+    isCustomMayhem ||
+    (hasAugments && queueId !== 1700 && queueId !== 1710);
+  const earlySurrender = rawParticipants.some((p) =>
+    Boolean((p.stats as Record<string, unknown> | undefined)?.gameEndedInEarlySurrender)
+  );
+  const isRemake =
+    earlySurrender ||
+    durationSec < 240 ||
+    participants.every((p) => p.kills === 0 && p.deaths === 0 && p.assists === 0);
+
   return {
     gameId: String(rawGame.gameId || Date.now()),
     gameCreation: Number(rawGame.gameCreation || Date.now()),
-    gameDurationSec: Math.max(60, Number(rawGame.gameDuration || 600)),
+    gameDurationSec: durationSec,
     queueId,
-    queueName: qMeta.name,
-    isMayhem: qMeta.isMayhem || participants.some((p) => p.augmentIds.length > 0 && queueId !== 1700 && queueId !== 1710),
+    queueName: isCustomMayhem ? '海克斯大乱斗(自定义)' : qMeta.name,
+    isMayhem,
+    isRemake,
     source: 'lcu',
     me,
     participants,
@@ -635,17 +679,17 @@ export class MatchQueryService {
     }
 
     const start = Math.max(0, params.start ?? 0);
-    const count = Math.min(40, Math.max(5, params.count ?? 20));
+    const count = Math.min(50, Math.max(5, params.count ?? 30));
 
     try {
       const summoner = await this.resolveSummoner(params.query);
       // Fetch extra window if filtering mayhemOnly so player still sees rich matches
-      const fetchCount = params.mayhemOnly ? Math.min(40, count * 2) : count;
+      const fetchCount = params.mayhemOnly ? Math.min(50, count + 15) : count;
       const { matches: rawMatches, channel } = await this.fetchMatchesDualChannel(
         summoner.puuid,
         start,
         fetchCount,
-        Math.min(12, count)
+        Math.min(15, count)
       );
 
       const matches = params.mayhemOnly

@@ -8,7 +8,9 @@ import {
   History,
   LayoutDashboard,
   Layers,
+  Moon,
   Search,
+  Sun,
 } from 'lucide-react';
 import { defaultDatabase } from './data/database';
 import { getBridge } from './services/bridge';
@@ -39,11 +41,18 @@ export function App() {
   const [showEmbeddedOverlay, setShowEmbeddedOverlay] = useState(false);
   const [toast, setToast] = useState<string | null>(null);
 
+  const activeTheme: 'light' | 'dark' =
+    route === 'main' ? (state?.settings?.theme === 'dark' ? 'dark' : 'light') : 'dark';
+
   useEffect(() => {
     const onHash = () => setRoute(getWindowRoute());
     window.addEventListener('hashchange', onHash);
     return () => window.removeEventListener('hashchange', onHash);
   }, []);
+
+  useEffect(() => {
+    document.documentElement.dataset.theme = activeTheme;
+  }, [activeTheme]);
 
   useEffect(() => {
     if (route === 'overlay' || route === 'calibration') {
@@ -74,6 +83,12 @@ export function App() {
     }, 3400);
   };
 
+  const toggleTheme = async () => {
+    const next: 'light' | 'dark' = activeTheme === 'light' ? 'dark' : 'light';
+    await bridge.updateSettings({ theme: next });
+    showToast(next === 'light' ? '已切换为暖白宣纸浅色主题' : '已切换为暗金深色主题');
+  };
+
   if (!state) {
     return (
       <div
@@ -101,7 +116,7 @@ export function App() {
 
   const tabTitles: Record<MainTab, string> = {
     live: '实时对局与三选一决策',
-    lookup: '国服战绩查询（SGP + LCU）',
+    lookup: '国服战绩与 10 人查分',
     database: '英雄与海克斯离线图鉴',
     history: '本地赛后复盘记录',
     calibration: '屏幕框选校准与设置',
@@ -117,17 +132,19 @@ export function App() {
           </div>
           <div>
             <div className="brand-title">HexPilot</div>
-            <div className="brand-sub">海克斯大乱斗离线助手</div>
+            <div className="brand-sub mono">v1.2.0 · 数据 {defaultDatabase.meta.patch}</div>
           </div>
         </div>
 
+        <div className="nav-section-label">工作台</div>
         <nav className="nav-list" aria-label="主导航">
           <button
             className={`nav-item ${tab === 'live' ? 'active' : ''}`}
             onClick={() => setTab('live')}
           >
-            <LayoutDashboard size={16} />
-            <span>实时对局助手</span>
+            <span className="nav-num">01</span>
+            <LayoutDashboard size={15} />
+            <span>实时对局</span>
           </button>
           <button
             className={`nav-item ${tab === 'lookup' ? 'active' : ''}`}
@@ -136,29 +153,33 @@ export function App() {
               setTab('lookup');
             }}
           >
-            <Search size={16} />
-            <span>战绩查询 / 10人</span>
+            <span className="nav-num">02</span>
+            <Search size={15} />
+            <span>战绩 / 10人</span>
           </button>
           <button
             className={`nav-item ${tab === 'database' ? 'active' : ''}`}
             onClick={() => setTab('database')}
           >
-            <BookOpen size={16} />
-            <span>符文与英雄图鉴</span>
+            <span className="nav-num">03</span>
+            <BookOpen size={15} />
+            <span>符文图鉴</span>
           </button>
           <button
             className={`nav-item ${tab === 'history' ? 'active' : ''}`}
             onClick={() => setTab('history')}
           >
-            <History size={16} />
-            <span>赛后复盘战绩</span>
+            <span className="nav-num">04</span>
+            <History size={15} />
+            <span>本地复盘</span>
           </button>
           <button
             className={`nav-item ${tab === 'calibration' ? 'active' : ''}`}
             onClick={() => setTab('calibration')}
           >
-            <Crosshair size={16} />
-            <span>屏幕校准与设置</span>
+            <span className="nav-num">05</span>
+            <Crosshair size={15} />
+            <span>校准与设置</span>
           </button>
         </nav>
 
@@ -179,7 +200,7 @@ export function App() {
                   fontSize: 11,
                   color: 'var(--amber)',
                   lineHeight: 1.4,
-                  background: 'rgba(245, 158, 11, 0.08)',
+                  background: 'var(--amber-soft)',
                   borderRadius: 6,
                   padding: '5px 7px',
                 }}
@@ -265,17 +286,26 @@ export function App() {
           <div className="topbar-left">
             <h1 className="page-title">{tabTitles[tab]}</h1>
             <span className="patch-pill mono">
-              Patch {defaultDatabase.meta.patch} · {defaultDatabase.meta.augmentCount} 符文 · 离线引擎
+              Patch {defaultDatabase.meta.patch} · {defaultDatabase.meta.augmentCount} 符文 · 开源免费
             </span>
           </div>
 
           <div className="topbar-actions">
             <button
               className="btn btn-subtle btn-sm"
+              onClick={() => void toggleTheme()}
+              title={activeTheme === 'light' ? '切换到暗金深色主题' : '切换到暖白宣纸浅色主题'}
+              aria-label="切换浅色深色主题"
+            >
+              {activeTheme === 'light' ? <Moon size={14} /> : <Sun size={14} />}
+              {activeTheme === 'light' ? '深色' : '浅色'}
+            </button>
+            <button
+              className="btn btn-subtle btn-sm"
               onClick={() => setTab('calibration')}
             >
               <Crosshair size={14} />
-              校准区域 ({state.settings.calibration.referenceWidth}×{state.settings.calibration.referenceHeight})
+              校准 ({state.settings.calibration.referenceWidth}×{state.settings.calibration.referenceHeight})
             </button>
             <button
               className={`btn btn-sm ${
@@ -290,7 +320,7 @@ export function App() {
           </div>
         </header>
 
-        <div className="content-scroll">
+        <div className={`content-scroll ${tab === 'lookup' ? 'dense-scroll' : ''}`}>
           <div
             style={
               showEmbeddedOverlay
@@ -326,6 +356,7 @@ export function App() {
                   db={defaultDatabase}
                   bridge={bridge}
                   initialTarget={lookupTarget}
+                  theme={activeTheme}
                   onShowToast={showToast}
                 />
               )}
@@ -364,14 +395,14 @@ export function App() {
             position: 'fixed',
             bottom: 20,
             right: 24,
-            zIndex: 50,
-            background: '#182130',
+            zIndex: 90,
+            background: 'var(--bg-toast)',
             border: '1px solid var(--border-gold)',
-            color: 'var(--text-primary)',
+            color: 'var(--text-toast)',
             padding: '10px 15px',
             borderRadius: 9,
             fontSize: 13,
-            boxShadow: 'var(--shadow-panel)',
+            boxShadow: 'var(--shadow-popover)',
           }}
         >
           {toast}

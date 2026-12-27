@@ -6,7 +6,15 @@ import { computePresetCalibration, normalizedToPixels } from '../src/engine/cali
 import { evaluateChampSelect } from '../src/engine/champSelectEngine';
 import { matchAugmentFromOcrText } from '../src/engine/ocrMatcher';
 import { analyzePostMatch, aggregateHistoryStats } from '../src/engine/postMatchEngine';
-import { createSeedHistory, createSimulatorChampSelect } from '../src/engine/simulator';
+import {
+  computeComprehensivePlayerReport,
+  computeMatchMetrics,
+} from '../src/engine/matchAnalytics';
+import {
+  createDemoPlayerLookup,
+  createSeedHistory,
+  createSimulatorChampSelect,
+} from '../src/engine/simulator';
 import {
   buildCandidateLockfiles,
   parseLeagueClientCommandLine,
@@ -345,6 +353,49 @@ describe('Post-Match Analyzer & Personal History Aggregator', () => {
     expect(summary.wins).toBe(2);
     expect(summary.winRate).toBe(67);
     expect(summary.topAugments.length).toBeGreaterThan(0);
+  });
+});
+
+describe('Editorial Match Analytics & Career Report Engine', () => {
+  it('excludes remakes from winrate/score, computes shares/conversion/session record, and tracks recurring duo teammates', () => {
+    const demo = createDemoPlayerLookup(defaultDatabase);
+    const report = computeComprehensivePlayerReport(demo.matches);
+
+    expect(report.totalSampled).toBe(8);
+    expect(report.remakeGames).toBe(1);
+    expect(report.validGames).toBe(7);
+    expect(report.wins + report.losses).toBe(7);
+    expect(report.avgScore).toBeGreaterThan(55);
+    expect(report.avgKillParticipation).toBeGreaterThan(40);
+    expect(report.avgDamageShare).toBeGreaterThan(15);
+    expect(Number(report.damageConversion)).toBeGreaterThan(0.5);
+    expect(report.estimatedRating).toBeGreaterThanOrEqual(1400);
+    expect(report.estimatedRating).toBeLessThanOrEqual(2750);
+
+    // Remake row gets null score and remake badge
+    const remakeMetrics = computeMatchMetrics(demo.matches[0]);
+    expect(remakeMetrics.isRemake).toBe(true);
+    expect(remakeMetrics.matchScore).toBeNull();
+    expect(remakeMetrics.badges.some((b) => b.label === '疑似重开')).toBe(true);
+
+    // Viego carry row gets quadra-kill and high score
+    const viegoMetrics = computeMatchMetrics(demo.matches[1]);
+    expect(viegoMetrics.isRemake).toBe(false);
+    expect(viegoMetrics.matchScore).toBeGreaterThanOrEqual(75);
+    expect(viegoMetrics.badges.some((b) => b.label === '四杀')).toBe(true);
+
+    // Current session groups continuous matches (< 3h apart)
+    expect(report.sessionRecord.games).toBe(4);
+    expect(report.sideDistribution.blueGames + report.sideDistribution.redGames).toBe(8);
+
+    // Recurring duo teammates (>= 2 games together)
+    expect(report.recentTeammates.length).toBeGreaterThanOrEqual(2);
+    expect(report.recentTeammates[0].games).toBeGreaterThanOrEqual(5);
+
+    // Career champion & augment breakdowns
+    expect(report.championStats.length).toBeGreaterThanOrEqual(5);
+    expect(report.augmentStats.length).toBeGreaterThan(0);
+    expect(report.queueStats.length).toBeGreaterThanOrEqual(2);
   });
 });
 

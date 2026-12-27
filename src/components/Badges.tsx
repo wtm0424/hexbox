@@ -29,12 +29,15 @@ export function SafeIcon({
   src,
   alt,
   className,
+  title,
 }: {
   src?: string;
   alt: string;
   className: string;
+  title?: string;
 }) {
-  const [failed, setFailed] = useState(false);
+  const [failedSrc, setFailedSrc] = useState<string | null>(null);
+  const failed = Boolean(src && failedSrc === src);
 
   if (!src || failed) {
     return (
@@ -44,12 +47,12 @@ export function SafeIcon({
           display: 'inline-flex',
           alignItems: 'center',
           justifyContent: 'center',
-          fontSize: 12,
+          fontSize: 10,
           fontWeight: 700,
           color: 'var(--gold-bright)',
           background: 'var(--bg-inset)',
         }}
-        title={alt}
+        title={title || alt}
       >
         {alt.slice(0, 2)}
       </div>
@@ -60,9 +63,10 @@ export function SafeIcon({
     <img
       src={src}
       alt={alt}
+      title={title || alt}
       className={className}
       loading="lazy"
-      onError={() => setFailed(true)}
+      onError={() => setFailedSrc(src)}
     />
   );
 }

@@ -13,6 +13,7 @@ import { computePresetCalibration } from './calibration';
 
 export function createDefaultSettings(): AppSettings {
   return {
+    theme: 'light',
     scanHotkey: 'Alt+F',
     toggleOverlayHotkey: 'Alt+H',
     toggleClickThroughHotkey: 'Alt+L',
@@ -246,20 +247,29 @@ export function createDemoPlayerLookup(
     ? '海克斯大乱斗玩家#艾欧尼亚'
     : cleanQuery.includes('#')
       ? cleanQuery
-      : `${cleanQuery}#国服`;
+      : `${cleanQuery}#艾欧尼亚`;
   const [gameName, tagLine = '艾欧尼亚'] = displayName.split('#');
   const puuid = cleanQuery && cleanQuery !== 'sim-self' ? `demo-${gameName}` : 'sim-self';
 
-  const jinx = db.championById.get('Jinx')?.key ?? 222;
-  const brand = db.championById.get('Brand')?.key ?? 63;
-  const lux = db.championById.get('Lux')?.key ?? 99;
-  const ornn = db.championById.get('Ornn')?.key ?? 516;
-  const zeri = db.championById.get('Zeri')?.key ?? 221;
-  const kindred = db.championById.get('Kindred')?.key ?? 203;
-  const neeko = db.championById.get('Neeko')?.key ?? 518;
-  const seraphine = db.championById.get('Seraphine')?.key ?? 147;
-  const nautilus = db.championById.get('Nautilus')?.key ?? 111;
-  const zed = db.championById.get('Zed')?.key ?? 238;
+  const ch = (id: string, fallback: number) => db.championById.get(id)?.key ?? fallback;
+  const viego = ch('Viego', 234);
+  const elise = ch('Elise', 60);
+  const jinx = ch('Jinx', 222);
+  const brand = ch('Brand', 63);
+  const lux = ch('Lux', 99);
+  const ornn = ch('Ornn', 516);
+  const zeri = ch('Zeri', 221);
+  const kindred = ch('Kindred', 203);
+  const neeko = ch('Neeko', 518);
+  const seraphine = ch('Seraphine', 147);
+  const nautilus = ch('Nautilus', 111);
+  const zed = ch('Zed', 238);
+  const teemo = ch('Teemo', 17);
+  const ambessa = ch('Ambessa', 799);
+  const ahri = ch('Ahri', 103);
+  const kaisa = ch('Kaisa', 145);
+  const ezreal = ch('Ezreal', 81);
+  const ryze = ch('Ryze', 13);
 
   const augA = findAugId(db, ['ScopierWeapons', '更万用的瞄准镜'], 0);
   const augB = findAugId(db, ['CriticalRhythm', '暴击律动'], 1);
@@ -267,116 +277,410 @@ export function createDemoPlayerLookup(
   const augD = findAugId(db, ['Recursion', '循环往复'], 3);
   const augE = findAugId(db, ['BladeWaltz', '利刃华尔兹'], 4);
   const augF = findAugId(db, ['JeweledGauntlet', '珠光护手'], 5);
+  const augG = findAugId(db, ['Goliath', '巨人'], 6);
+  const augH = findAugId(db, ['Upgrade_Collector', '升级：收集者'], 7);
+
+  const safeRiot = (candidate: string, alt: string) =>
+    displayName === candidate ? alt : candidate;
 
   const makeParticipant = (
-    p: Partial<MatchParticipantDetail> & { puuid: string; riotId: string; championId: number; teamId: number; win: boolean }
+    p: Partial<MatchParticipantDetail> & {
+      puuid: string;
+      riotId: string;
+      championId: number;
+      teamId: number;
+      win: boolean;
+    }
   ): MatchParticipantDetail => ({
+    profileIconId: 4025,
+    champLevel: 16,
+    spell1Id: 4, // Flash
+    spell2Id: 32, // Mark / Snowball
     kills: 10,
-    deaths: 6,
+    deaths: 7,
     assists: 16,
-    damageDealt: 36500,
-    damageTaken: 21000,
+    damageDealt: 34500,
+    damageTaken: 24000,
+    damageSelfMitigated: 18000,
     healingDone: 4200,
-    goldEarned: 16800,
-    cs: 62,
+    goldEarned: 15800,
+    cs: 42,
+    largestMultiKill: 2,
     itemIds: ['3006', '6676', '3031', '3085', '3036'],
-    augmentIds: [augA, augB, augC],
+    augmentIds: [augA, augB, augC, augE],
     ...p,
+  });
+
+  const duo1 = { puuid: 'demo-p2', riotId: safeRiot('光辉炮台#艾欧尼亚', '极地老法师#艾欧尼亚'), profileIconId: 4568 };
+  const duo2 = { puuid: 'demo-p3', riotId: safeRiot('深海锚钩#黑色玫瑰', '深渊泰坦#黑色玫瑰'), profileIconId: 5022 };
+  const duo3 = { puuid: 'demo-p5', riotId: safeRiot('星籁歌姬#国服', '风暴之怒#国服'), profileIconId: 5367 };
+
+  const now = Date.now();
+  const min = 60 * 1000;
+  const hr = 60 * min;
+
+  const buildStandardRoster = (opts: {
+    myChamp: number;
+    myTeam: 100 | 200;
+    myWin: boolean;
+    myLevel: number;
+    mySpells: [number, number];
+    myKda: [number, number, number];
+    myDmg: number;
+    myTaken: number;
+    myMit: number;
+    myGold: number;
+    myCs: number;
+    myMulti: number;
+    myItems: string[];
+    myAugs: number[];
+    includeDuo3?: boolean;
+  }) => {
+    const enemyTeam = opts.myTeam === 100 ? 200 : 100;
+    const me = makeParticipant({
+      puuid,
+      riotId: displayName,
+      profileIconId: 5028,
+      championId: opts.myChamp,
+      champLevel: opts.myLevel,
+      spell1Id: opts.mySpells[0],
+      spell2Id: opts.mySpells[1],
+      teamId: opts.myTeam,
+      win: opts.myWin,
+      kills: opts.myKda[0],
+      deaths: opts.myKda[1],
+      assists: opts.myKda[2],
+      damageDealt: opts.myDmg,
+      damageTaken: opts.myTaken,
+      damageSelfMitigated: opts.myMit,
+      goldEarned: opts.myGold,
+      cs: opts.myCs,
+      largestMultiKill: opts.myMulti,
+      itemIds: opts.myItems,
+      augmentIds: opts.myAugs,
+    });
+
+    const allies: MatchParticipantDetail[] = [
+      me,
+      makeParticipant({
+        ...duo1,
+        championId: opts.myChamp === lux ? ahri : lux,
+        teamId: opts.myTeam,
+        win: opts.myWin,
+        kills: 11,
+        deaths: 8,
+        assists: 24,
+        damageDealt: Math.round(opts.myDmg * 0.78),
+        damageTaken: 21000,
+        damageSelfMitigated: 16000,
+        goldEarned: Math.round(opts.myGold * 0.9),
+        itemIds: ['3020', '6655', '4645', '3089', '3135'],
+        augmentIds: [augF, augD, augA],
+      }),
+      makeParticipant({
+        ...duo2,
+        championId: opts.myChamp === nautilus ? ornn : nautilus,
+        teamId: opts.myTeam,
+        win: opts.myWin,
+        kills: 5,
+        deaths: 10,
+        assists: 29,
+        damageDealt: Math.round(opts.myDmg * 0.36),
+        damageTaken: 48000,
+        damageSelfMitigated: 52000,
+        goldEarned: Math.round(opts.myGold * 0.78),
+        itemIds: ['3111', '3084', '2504', '3075'],
+        augmentIds: [augG, augD],
+      }),
+      makeParticipant({
+        ...(opts.includeDuo3 === false
+          ? { puuid: 'demo-r4', riotId: safeRiot('祖安花火#11451', '圣枪游侠#11451'), profileIconId: 4089 }
+          : duo3),
+        championId: opts.myChamp === seraphine ? ezreal : seraphine,
+        teamId: opts.myTeam,
+        win: opts.myWin,
+        kills: 6,
+        deaths: 6,
+        assists: 32,
+        damageDealt: Math.round(opts.myDmg * 0.45),
+        damageTaken: 18500,
+        damageSelfMitigated: 21000,
+        goldEarned: Math.round(opts.myGold * 0.84),
+        augmentIds: [augD, augF],
+      }),
+      makeParticipant({
+        puuid: 'demo-r5',
+        riotId: safeRiot('说好不急眼的#2025', '海斗大魔王#2025'),
+        profileIconId: 4310,
+        championId: opts.myChamp === zeri ? kaisa : zeri,
+        teamId: opts.myTeam,
+        win: opts.myWin,
+        kills: 12,
+        deaths: 9,
+        assists: 16,
+        damageDealt: Math.round(opts.myDmg * 0.76),
+        damageTaken: 23000,
+        damageSelfMitigated: 15000,
+        goldEarned: Math.round(opts.myGold * 0.92),
+        augmentIds: [augB, augE],
+      }),
+    ];
+
+    const enemies: MatchParticipantDetail[] = [
+      makeParticipant({ puuid: 'demo-e1', riotId: safeRiot('永猎双子#峡谷之巅', '探险家#峡谷之巅'), championId: kindred, teamId: enemyTeam, win: !opts.myWin, kills: 13, deaths: 11, assists: 14, damageDealt: 42300, augmentIds: [augE, augB] }),
+      makeParticipant({ puuid: 'demo-e2', riotId: safeRiot('万花通灵#比尔吉沃特', '九尾妖狐#比尔吉沃特'), championId: neeko, teamId: enemyTeam, win: !opts.myWin, kills: 9, deaths: 12, assists: 17, damageDealt: 33800, augmentIds: [augD, augF] }),
+      makeParticipant({ puuid: 'demo-e3', riotId: safeRiot('山隐之焰#祖安', '熔岩巨兽#祖安'), championId: ornn, teamId: enemyTeam, win: !opts.myWin, kills: 4, deaths: 10, assists: 22, damageDealt: 21200, damageTaken: 58000, damageSelfMitigated: 54000, augmentIds: [augG] }),
+      makeParticipant({ puuid: 'demo-e4', riotId: safeRiot('复仇焰魂#联盟一区', '远古巫灵#联盟一区'), championId: brand, teamId: enemyTeam, win: !opts.myWin, kills: 11, deaths: 13, assists: 16, damageDealt: 51400, augmentIds: [augF] }),
+      makeParticipant({ puuid: 'demo-e5', riotId: safeRiot('影流之主#黑色玫瑰', '刀锋之影#黑色玫瑰'), championId: zed, teamId: enemyTeam, win: !opts.myWin, kills: 12, deaths: 12, assists: 10, damageDealt: 36100, augmentIds: [augE, augH] }),
+    ];
+
+    return {
+      me,
+      participants: opts.myTeam === 100 ? [...allies, ...enemies] : [...enemies, ...allies],
+    };
+  };
+
+  // Match 1: Recent custom remake (like the screenshot top rows!)
+  const remakeMe = makeParticipant({
+    puuid,
+    riotId: displayName,
+    profileIconId: 5028,
+    championId: elise,
+    champLevel: 4,
+    spell1Id: 4,
+    spell2Id: 32,
+    teamId: 100,
+    win: false,
+    kills: 0,
+    deaths: 0,
+    assists: 0,
+    damageDealt: 0,
+    damageTaken: 0,
+    damageSelfMitigated: 0,
+    goldEarned: 1750,
+    cs: 0,
+    largestMultiKill: 0,
+    itemIds: ['3020'],
+    augmentIds: [],
+  });
+
+  const m2 = buildStandardRoster({
+    myChamp: viego,
+    myTeam: 100,
+    myWin: true,
+    myLevel: 18,
+    mySpells: [4, 32],
+    myKda: [28, 18, 23],
+    myDmg: 62400,
+    myTaken: 58000,
+    myMit: 58000,
+    myGold: 22100,
+    myCs: 64,
+    myMulti: 4,
+    myItems: ['3153', '6676', '3031', '3036', '3111', '6333'],
+    myAugs: [augE, augB, augC, augH],
+  });
+
+  const m3 = buildStandardRoster({
+    myChamp: jinx,
+    myTeam: 200,
+    myWin: true,
+    myLevel: 17,
+    mySpells: [4, 6],
+    myKda: [19, 5, 22],
+    myDmg: 58400,
+    myTaken: 16200,
+    myMit: 9800,
+    myGold: 19400,
+    myCs: 72,
+    myMulti: 3,
+    myItems: ['3006', '6676', '3031', '3085', '3036', '3072'],
+    myAugs: [augA, augB, augC, augH],
+  });
+
+  const m4 = buildStandardRoster({
+    myChamp: ambessa,
+    myTeam: 100,
+    myWin: false,
+    myLevel: 10,
+    mySpells: [4, 32],
+    myKda: [3, 9, 9],
+    myDmg: 7400,
+    myTaken: 17200,
+    myMit: 11800,
+    myGold: 7400,
+    myCs: 18,
+    myMulti: 1,
+    myItems: ['3111', '6692', '3071'],
+    myAugs: [augE, augG],
+  });
+
+  const m5 = buildStandardRoster({
+    myChamp: teemo,
+    myTeam: 200,
+    myWin: false,
+    myLevel: 12,
+    mySpells: [4, 14],
+    myKda: [9, 7, 8],
+    myDmg: 13200,
+    myTaken: 12400,
+    myMit: 6600,
+    myGold: 9100,
+    myCs: 26,
+    myMulti: 2,
+    myItems: ['3020', '6653', '2503', '3115'],
+    myAugs: [augD, augF],
+    includeDuo3: false,
+  });
+
+  const m6 = buildStandardRoster({
+    myChamp: viego,
+    myTeam: 100,
+    myWin: true,
+    myLevel: 16,
+    mySpells: [4, 32],
+    myKda: [16, 9, 19],
+    myDmg: 43800,
+    myTaken: 39000,
+    myMit: 31000,
+    myGold: 17600,
+    myCs: 51,
+    myMulti: 3,
+    myItems: ['3153', '3078', '3053', '6333', '3111'],
+    myAugs: [augE, augB, augD],
+  });
+
+  const m7 = buildStandardRoster({
+    myChamp: ryze,
+    myTeam: 200,
+    myWin: true,
+    myLevel: 16,
+    mySpells: [4, 6],
+    myKda: [14, 6, 21],
+    myDmg: 47200,
+    myTaken: 24000,
+    myMit: 19500,
+    myGold: 16900,
+    myCs: 58,
+    myMulti: 2,
+    myItems: ['3020', '3040', '6657', '3089', '3157'],
+    myAugs: [augF, augD, augA],
+  });
+
+  const m8 = buildStandardRoster({
+    myChamp: kindred,
+    myTeam: 200,
+    myWin: false,
+    myLevel: 15,
+    mySpells: [4, 7],
+    myKda: [11, 8, 13],
+    myDmg: 31200,
+    myTaken: 21000,
+    myMit: 12500,
+    myGold: 14800,
+    myCs: 44,
+    myMulti: 2,
+    myItems: ['3006', '6672', '3031', '3036'],
+    myAugs: [],
+    includeDuo3: false,
   });
 
   const demoMatches: DetailedMatch[] = [
     {
+      gameId: 'demo-88000',
+      gameCreation: now - 14 * min,
+      gameDurationSec: 115,
+      queueId: 0,
+      queueName: '海克斯大乱斗(自定义)',
+      isMayhem: true,
+      isRemake: true,
+      source: 'demo',
+      me: remakeMe,
+      participants: [remakeMe],
+    },
+    {
       gameId: 'demo-88001',
-      gameCreation: Date.now() - 35 * 60 * 1000,
-      gameDurationSec: 1120,
+      gameCreation: now - 42 * min,
+      gameDurationSec: 1195,
       queueId: 2400,
       queueName: '海克斯大乱斗',
       isMayhem: true,
+      isRemake: false,
       source: 'demo',
-      me: makeParticipant({
-        puuid,
-        riotId: displayName,
-        championId: jinx,
-        teamId: 100,
-        win: true,
-        kills: 19,
-        deaths: 4,
-        assists: 22,
-        damageDealt: 62400,
-        itemIds: ['3006', '6676', '3031', '3085', '3036', '3072'],
-        augmentIds: [augA, augB, augC],
-      }),
-      participants: [
-        makeParticipant({ puuid, riotId: displayName, championId: jinx, teamId: 100, win: true, kills: 19, deaths: 4, assists: 22, damageDealt: 62400, augmentIds: [augA, augB, augC] }),
-        makeParticipant({ puuid: 'demo-p2', riotId: displayName === '光辉炮台#艾欧尼亚' ? '海克斯大乱斗玩家#艾欧尼亚' : '光辉炮台#艾欧尼亚', championId: lux, teamId: 100, win: true, kills: 11, deaths: 6, assists: 28, damageDealt: 48900, itemIds: ['3020', '6655', '4645', '3089', '3135'], augmentIds: [augF, augD] }),
-        makeParticipant({ puuid: 'demo-p3', riotId: displayName === '深海锚钩#黑色玫瑰' ? '寒冰射手#艾欧尼亚' : '深海锚钩#黑色玫瑰', championId: nautilus, teamId: 100, win: true, kills: 4, deaths: 8, assists: 34, damageDealt: 18500, damageTaken: 61200, itemIds: ['3111', '3084', '2504', '3075'], augmentIds: [augD] }),
-        makeParticipant({ puuid: 'demo-p4', riotId: displayName === '祖安花火#11451' ? '圣枪游侠#国服' : '祖安花火#11451', championId: zeri, teamId: 100, win: true, kills: 14, deaths: 5, assists: 17, damageDealt: 45200, augmentIds: [augB, augE] }),
-        makeParticipant({ puuid: 'demo-p5', riotId: displayName === '星籁歌姬#国服' ? '风暴之怒#艾欧尼亚' : '星籁歌姬#国服', championId: seraphine, teamId: 100, win: true, kills: 5, deaths: 4, assists: 38, damageDealt: 24100, healingDone: 18600, augmentIds: [augD] }),
-        makeParticipant({ puuid: 'demo-e1', riotId: displayName === '永猎双子#峡谷之巅' ? '探险家#峡谷之巅' : '永猎双子#峡谷之巅', championId: kindred, teamId: 200, win: false, kills: 13, deaths: 9, assists: 11, damageDealt: 42300, augmentIds: [augE, augB] }),
-        makeParticipant({ puuid: 'demo-e2', riotId: displayName === '万花通灵#比尔吉沃特' ? '九尾妖狐#比尔吉沃特' : '万花通灵#比尔吉沃特', championId: neeko, teamId: 200, win: false, kills: 8, deaths: 11, assists: 16, damageDealt: 33800, augmentIds: [augD, augF] }),
-        makeParticipant({ puuid: 'demo-e3', riotId: displayName === '山隐之焰#祖安' ? '熔岩巨兽#祖安' : '山隐之焰#祖安', championId: ornn, teamId: 200, win: false, kills: 3, deaths: 10, assists: 19, damageDealt: 19200, damageTaken: 68400, augmentIds: [augD] }),
-        makeParticipant({ puuid: 'demo-e4', riotId: displayName === '复仇焰魂#联盟一区' ? '远古巫灵#联盟一区' : '复仇焰魂#联盟一区', championId: brand, teamId: 200, win: false, kills: 10, deaths: 12, assists: 15, damageDealt: 51400, augmentIds: [augF] }),
-        makeParticipant({ puuid: 'demo-e5', riotId: displayName === '影流之主#黑色玫瑰' ? '刀锋之影#黑色玫瑰' : '影流之主#黑色玫瑰', championId: zed, teamId: 200, win: false, kills: 11, deaths: 11, assists: 9, damageDealt: 36100, augmentIds: [augE] }),
-      ],
+      ...m2,
     },
     {
       gameId: 'demo-88002',
-      gameCreation: Date.now() - 2 * 60 * 60 * 1000,
-      gameDurationSec: 1245,
+      gameCreation: now - 78 * min,
+      gameDurationSec: 1120,
       queueId: 2410,
       queueName: '海克斯大乱斗 巅峰赛',
       isMayhem: true,
+      isRemake: false,
       source: 'demo',
-      me: makeParticipant({
-        puuid,
-        riotId: displayName,
-        championId: neeko,
-        teamId: 100,
-        win: true,
-        kills: 13,
-        deaths: 6,
-        assists: 25,
-        damageDealt: 54100,
-        itemIds: ['3020', '2503', '4645', '3157', '3089'],
-        augmentIds: [augD, augF, augA],
-      }),
-      participants: [
-        makeParticipant({ puuid, riotId: displayName, championId: neeko, teamId: 100, win: true, kills: 13, deaths: 6, assists: 25, damageDealt: 54100, augmentIds: [augD, augF, augA] }),
-        makeParticipant({ puuid: 'demo-p6', riotId: '海克斯老司机#艾欧尼亚', championId: brand, teamId: 100, win: true, kills: 15, deaths: 8, assists: 24, damageDealt: 60200, augmentIds: [augF] }),
-        makeParticipant({ puuid: 'demo-e6', riotId: '乱斗战神#联盟二区', championId: kindred, teamId: 200, win: false, kills: 12, deaths: 10, assists: 14, damageDealt: 44800, augmentIds: [augE] }),
-      ],
+      ...m3,
     },
     {
       gameId: 'demo-88003',
-      gameCreation: Date.now() - 5 * 60 * 60 * 1000,
+      gameCreation: now - 115 * min,
+      gameDurationSec: 492,
+      queueId: 2400,
+      queueName: '海克斯大乱斗',
+      isMayhem: true,
+      isRemake: false,
+      source: 'demo',
+      ...m4,
+    },
+    {
+      gameId: 'demo-88004',
+      gameCreation: now - 142 * min,
+      gameDurationSec: 587,
+      queueId: 2400,
+      queueName: '海克斯大乱斗',
+      isMayhem: true,
+      isRemake: false,
+      source: 'demo',
+      ...m5,
+    },
+    {
+      gameId: 'demo-88005',
+      gameCreation: now - 7 * hr,
+      gameDurationSec: 1064,
+      queueId: 2400,
+      queueName: '海克斯大乱斗',
+      isMayhem: true,
+      isRemake: false,
+      source: 'demo',
+      ...m6,
+    },
+    {
+      gameId: 'demo-88006',
+      gameCreation: now - 8 * hr,
+      gameDurationSec: 1010,
+      queueId: 2400,
+      queueName: '海克斯大乱斗',
+      isMayhem: true,
+      isRemake: false,
+      source: 'demo',
+      ...m7,
+    },
+    {
+      gameId: 'demo-88007',
+      gameCreation: now - 12 * hr,
       gameDurationSec: 1080,
       queueId: 450,
       queueName: '极地大乱斗',
       isMayhem: false,
+      isRemake: false,
       source: 'demo',
-      me: makeParticipant({
-        puuid,
-        riotId: displayName,
-        championId: kindred,
-        teamId: 200,
-        win: false,
-        kills: 9,
-        deaths: 8,
-        assists: 14,
-        damageDealt: 31200,
-        itemIds: ['3006', '6672', '3031', '3036'],
-        augmentIds: [],
-      }),
-      participants: [
-        makeParticipant({ puuid, riotId: displayName, championId: kindred, teamId: 200, win: false, kills: 9, deaths: 8, assists: 14, damageDealt: 31200, augmentIds: [] }),
-        makeParticipant({ puuid: 'demo-p7', riotId: '极地常客#艾欧尼亚', championId: ornn, teamId: 100, win: true, kills: 5, deaths: 5, assists: 29, damageDealt: 22100, augmentIds: [] }),
-      ],
+      ...m8,
     },
   ];
 
   const matches = mayhemOnly ? demoMatches.filter((m) => m.isMayhem) : demoMatches;
-  const wins = matches.filter((m) => m.me.win).length;
-  const totalGames = matches.length;
+  const valid = matches.filter((m) => !m.isRemake);
+  const wins = valid.filter((m) => m.me.win).length;
+  const totalGames = valid.length;
 
   return {
     ok: true,
@@ -389,7 +693,7 @@ export function createDemoPlayerLookup(
       displayName,
       summonerLevel: 386,
       profileIconId: 5028,
-      serverName: '艾欧尼亚（模拟）',
+      serverName: '艾欧尼亚',
       soloRank: '翡翠 II 64LP',
       flexRank: '铂金 I 42LP',
     },
@@ -398,18 +702,18 @@ export function createDemoPlayerLookup(
       totalGames,
       wins,
       winRate: totalGames > 0 ? Math.round((wins / totalGames) * 100) : 0,
-      avgKda: '5.67',
-      avgDpm: 2680,
+      avgKda: '3.68',
+      avgDpm: 2460,
       streak: 2,
       topChampions: [
+        { championId: viego, games: 2, wins: 2, winRate: 100 },
         { championId: jinx, games: 1, wins: 1, winRate: 100 },
-        { championId: neeko, games: 1, wins: 1, winRate: 100 },
-        { championId: kindred, games: 1, wins: 0, winRate: 0 },
+        { championId: ryze, games: 1, wins: 1, winRate: 100 },
       ],
       topAugments: [
-        { augmentId: augD, games: 2, wins: 2, winRate: 100 },
-        { augmentId: augA, games: 2, wins: 2, winRate: 100 },
-        { augmentId: augF, games: 1, wins: 1, winRate: 100 },
+        { augmentId: augE, games: 3, wins: 2, winRate: 67 },
+        { augmentId: augB, games: 3, wins: 3, winRate: 100 },
+        { augmentId: augD, games: 3, wins: 2, winRate: 67 },
       ],
     },
     hasMore: false,

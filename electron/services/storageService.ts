@@ -29,6 +29,9 @@ export class StorageService {
         merged.autoScanEnabled = true;
         merged.autoScanIntervalMs = 2500;
       }
+      if (!parsed._v || parsed._v < 3) {
+        merged.theme = 'light';
+      }
       return merged;
     } catch {
       return defaults;
@@ -37,7 +40,7 @@ export class StorageService {
 
   async saveSettings(settings: AppSettings): Promise<void> {
     await fs.mkdir(path.dirname(this.settingsPath), { recursive: true });
-    await fs.writeFile(this.settingsPath, JSON.stringify({ ...settings, _v: 2 }, null, 2), 'utf8');
+    await fs.writeFile(this.settingsPath, JSON.stringify({ ...settings, _v: 3 }, null, 2), 'utf8');
   }
 
   async loadHistory(seed: PostMatchRecord[]): Promise<PostMatchRecord[]> {

@@ -218,6 +218,7 @@ export interface CalibrationConfig {
 }
 
 export interface AppSettings {
+  theme: 'light' | 'dark';
   scanHotkey: string;
   toggleOverlayHotkey: string;
   toggleClickThroughHotkey: string;
@@ -262,17 +263,23 @@ export interface OcrScanResponse {
 export interface MatchParticipantDetail {
   puuid: string;
   riotId: string;
+  profileIconId?: number;
   teamId: number;
   championId: number;
+  champLevel: number;
+  spell1Id: number;
+  spell2Id: number;
   win: boolean;
   kills: number;
   deaths: number;
   assists: number;
   damageDealt: number;
   damageTaken: number;
+  damageSelfMitigated: number;
   healingDone: number;
   goldEarned: number;
   cs: number;
+  largestMultiKill: number;
   itemIds: string[];
   augmentIds: number[];
 }
@@ -284,6 +291,7 @@ export interface DetailedMatch {
   queueId: number;
   queueName: string;
   isMayhem: boolean;
+  isRemake: boolean;
   source: 'sgp' | 'lcu' | 'demo';
   me: MatchParticipantDetail;
   participants: MatchParticipantDetail[];
