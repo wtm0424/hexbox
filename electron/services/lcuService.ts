@@ -1,5 +1,6 @@
 import https from 'node:https';
 import fs from 'node:fs/promises';
+import path from 'node:path';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import WebSocket from 'ws';
@@ -17,6 +18,13 @@ export interface LcuCredentials {
   password: string;
   protocol: 'https';
   installDir?: string;
+  source?: 'custom-dir' | 'registry' | 'lockfile-scan' | 'wmic' | 'powershell';
+}
+
+export interface LcuDiscoveryResult {
+  creds: LcuCredentials | null;
+  processRunning: boolean;
+  diagnostic: string;
 }
 
 /**
@@ -25,9 +33,9 @@ export interface LcuCredentials {
 export function parseLeagueClientCommandLine(commandLine: string): LcuCredentials | null {
   if (!commandLine) return null;
   const portMatch = /--app-port=(\d+)/i.exec(commandLine);
-  const tokenMatch = /--remoting-auth-token=([\w-]+)/i.exec(commandLine);
+  const tokenMatch = /--remoting-auth-token=([^\s"']+)/i.exec(commandLine);
   if (!portMatch || !tokenMatch) return null;
-  const dirMatch = /--install-directory=([^"\r\n]+|"[^"]+")/i.exec(commandLine);
+  const dirMatch = /--install-directory=("[^"]+"|[^\r\n]+?(?=\s--|$))/i.exec(commandLine);
   const installDir = dirMatch ? dirMatch[1].replace(/^"|"$/g, '').trim() : undefined;
   return {
     port: Number(portMatch[1]),
@@ -50,23 +58,213 @@ export function parseLockfileContent(content: string): LcuCredentials | null {
   };
 }
 
-const COMMON_WEGAME_LOCKFILES = [
-  'C:\\WeGameApps\\英雄联盟\\LeagueClient\\lockfile',
-  'D:\\WeGameApps\\英雄联盟\\LeagueClient\\lockfile',
-  'E:\\WeGameApps\\英雄联盟\\LeagueClient\\lockfile',
-  'F:\\WeGameApps\\英雄联盟\\LeagueClient\\lockfile',
-  'C:\\Program Files\\Tencent\\WeGameApps\\英雄联盟\\LeagueClient\\lockfile',
-  'D:\\Program Files\\Tencent\\WeGameApps\\英雄联盟\\LeagueClient\\lockfile',
-  'C:\\Riot Games\\League of Legends\\lockfile',
-  'D:\\Riot Games\\League of Legends\\lockfile',
+/**
+ * Parses `reg query` output for Tencent LOL / WeGame install path values.
+ */
+export function parseRegistryInstallPath(regOutput: string): string | null {
+  if (!regOutput) return null;
+  for (const line of regOutput.split(/\r?\n/)) {
+    const m = /REG_(?:SZ|EXPAND_SZ)\s+(.+)$/i.exec(line.trim());
+    if (m && m[1]) {
+      const cleaned = m[1].trim().replace(/^"|"$/g, '');
+      if (cleaned.length >= 3) return cleaned;
+    }
+  }
+  return null;
+}
+
+/**
+ * Expands a game root or LeagueClient folder into candidate lockfile paths.
+ */
+export function buildCandidateLockfiles(baseDir: string): string[] {
+  const trimmed = baseDir.trim().replace(/[\\/]+$/, '');
+  if (!trimmed) return [];
+  const join = trimmed.includes('\\') ? path.win32.join : path.join;
+  const candidates = [
+    join(trimmed, 'lockfile'),
+    join(trimmed, 'LeagueClient', 'lockfile'),
+    join(trimmed, '英雄联盟', 'LeagueClient', 'lockfile'),
+    join(trimmed, 'League of Legends', 'lockfile'),
+  ];
+  // If user selected .../LeagueClient/LeagueClient.exe or .../TCLS, also check parent
+  const parent = trimmed.includes('\\') ? path.win32.dirname(trimmed) : path.dirname(trimmed);
+  if (parent && parent !== trimmed) {
+    candidates.push(join(parent, 'lockfile'));
+    candidates.push(join(parent, 'LeagueClient', 'lockfile'));
+  }
+  return Array.from(new Set(candidates));
+}
+
+const DRIVE_LETTERS = ['C', 'D', 'E', 'F', 'G', 'H', 'I', 'J'];
+const COMMON_RELATIVE_LOCKFILES = [
+  'WeGameApps\\英雄联盟\\LeagueClient\\lockfile',
+  'WeGameApps\\英雄联盟\\lockfile',
+  'WeGame\\WeGameApps\\英雄联盟\\LeagueClient\\lockfile',
+  'Program Files\\Tencent\\WeGameApps\\英雄联盟\\LeagueClient\\lockfile',
+  'Program Files (x86)\\Tencent\\WeGameApps\\英雄联盟\\LeagueClient\\lockfile',
+  'Tencent\\WeGameApps\\英雄联盟\\LeagueClient\\lockfile',
+  '腾讯游戏\\英雄联盟\\LeagueClient\\lockfile',
+  '英雄联盟\\LeagueClient\\lockfile',
+  'Games\\英雄联盟\\LeagueClient\\lockfile',
+  'Games\\WeGameApps\\英雄联盟\\LeagueClient\\lockfile',
+  'Riot Games\\League of Legends\\lockfile',
 ];
 
-export async function discoverLcuCredentials(): Promise<LcuCredentials | null> {
-  if (process.platform !== 'win32') {
-    return null;
+async function readLockfileSafely(filePath: string): Promise<string | null> {
+  try {
+    const content = await fs.readFile(filePath, 'utf8');
+    if (content && content.includes(':')) return content;
+  } catch (err: unknown) {
+    // On Windows, LeagueClient holds an exclusive-ish handle; retry with FileShare.ReadWrite via PowerShell
+    const code = (err as NodeJS.ErrnoException)?.code;
+    if (process.platform === 'win32' && (code === 'EBUSY' || code === 'EPERM' || code === 'EACCES')) {
+      try {
+        const escaped = filePath.replace(/'/g, "''");
+        const { stdout } = await execFileAsync(
+          'powershell.exe',
+          [
+            '-NoProfile',
+            '-NonInteractive',
+            '-Command',
+            `$fs=[System.IO.File]::Open('${escaped}','Open','Read','ReadWrite');$sr=New-Object System.IO.StreamReader($fs);$txt=$sr.ReadToEnd();$sr.Close();$fs.Close();Write-Output $txt`,
+          ],
+          { timeout: 5000, windowsHide: true }
+        );
+        if (stdout && stdout.includes(':')) return stdout.trim();
+      } catch {
+        // ignore
+      }
+    }
+  }
+  return null;
+}
+
+async function queryRegistryLolDirs(): Promise<string[]> {
+  if (process.platform !== 'win32') return [];
+  const keys: Array<[string, string]> = [
+    ['HKCU\\Software\\Tencent\\LOL', 'InstallPath'],
+    ['HKLM\\SOFTWARE\\WOW6432Node\\Tencent\\LOL', 'InstallPath'],
+    ['HKLM\\SOFTWARE\\Tencent\\LOL', 'InstallPath'],
+    ['HKLM\\SOFTWARE\\WOW6432Node\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\英雄联盟', 'InstallLocation'],
+    ['HKCU\\Software\\Tencent\\WeGame', 'install_path'],
+  ];
+
+  const found: string[] = [];
+  await Promise.all(
+    keys.map(async ([key, value]) => {
+      try {
+        const { stdout } = await execFileAsync(
+          'reg.exe',
+          ['query', key, '/v', value],
+          { timeout: 2500, windowsHide: true }
+        );
+        const dir = parseRegistryInstallPath(stdout || '');
+        if (dir) found.push(dir);
+      } catch {
+        // Key absent
+      }
+    })
+  );
+
+  // Also check RiotClientInstalls.json for global/PBE clients
+  try {
+    const raw = await fs.readFile('C:\\ProgramData\\Riot Games\\RiotClientInstalls.json', 'utf8');
+    const json = JSON.parse(raw) as { associated_client?: Record<string, string> };
+    if (json.associated_client) {
+      for (const clientPath of Object.keys(json.associated_client)) {
+        found.push(clientPath);
+      }
+    }
+  } catch {
+    // ignore
   }
 
-  // 1. Primary: inspect LeagueClientUx.exe command line via PowerShell (works for any WeGame custom path)
+  return Array.from(new Set(found));
+}
+
+async function isLeagueClientProcessRunning(): Promise<boolean> {
+  if (process.platform !== 'win32') return false;
+  try {
+    const { stdout } = await execFileAsync(
+      'tasklist.exe',
+      ['/FI', 'IMAGENAME eq LeagueClientUx.exe', '/NH'],
+      { timeout: 3000, windowsHide: true }
+    );
+    return /LeagueClientUx\.exe/i.test(stdout || '');
+  } catch {
+    return false;
+  }
+}
+
+export async function discoverLcuCredentials(
+  customGameDir?: string
+): Promise<LcuDiscoveryResult> {
+  if (process.platform !== 'win32') {
+    return {
+      creds: null,
+      processRunning: false,
+      diagnostic: '当前非 Windows 环境，已启用离线模拟支持',
+    };
+  }
+
+  // 1. User-specified custom game folder (zero Admin privileges required)
+  if (customGameDir) {
+    for (const lfPath of buildCandidateLockfiles(customGameDir)) {
+      const content = await readLockfileSafely(lfPath);
+      const parsed = content ? parseLockfileContent(content) : null;
+      if (parsed) {
+        parsed.installDir = path.win32.dirname(lfPath);
+        parsed.source = 'custom-dir';
+        return { creds: parsed, processRunning: true, diagnostic: `已从指定目录连接 (${parsed.port})` };
+      }
+    }
+  }
+
+  // 2. Windows Registry Tencent LOL / WeGame install path -> lockfile (works WITHOUT Admin!)
+  const regDirs = await queryRegistryLolDirs();
+  for (const dir of regDirs) {
+    for (const lfPath of buildCandidateLockfiles(dir)) {
+      const content = await readLockfileSafely(lfPath);
+      const parsed = content ? parseLockfileContent(content) : null;
+      if (parsed) {
+        parsed.installDir = path.win32.dirname(lfPath);
+        parsed.source = 'registry';
+        return { creds: parsed, processRunning: true, diagnostic: `已通过国服注册表自动连接 (${parsed.port})` };
+      }
+    }
+  }
+
+  // 3. Scan common WeGame / Tencent / Riot lockfile paths across drives C:..J:
+  for (const drive of DRIVE_LETTERS) {
+    for (const rel of COMMON_RELATIVE_LOCKFILES) {
+      const lfPath = `${drive}:\\${rel}`;
+      const content = await readLockfileSafely(lfPath);
+      const parsed = content ? parseLockfileContent(content) : null;
+      if (parsed) {
+        parsed.installDir = path.win32.dirname(lfPath);
+        parsed.source = 'lockfile-scan';
+        return { creds: parsed, processRunning: true, diagnostic: `已自动发现 lockfile (${parsed.port})` };
+      }
+    }
+  }
+
+  // 4. Fast WMIC process command-line probe (if available on this Windows build)
+  try {
+    const { stdout } = await execFileAsync(
+      'wmic.exe',
+      ['PROCESS', 'WHERE', "name='LeagueClientUx.exe'", 'GET', 'commandline'],
+      { timeout: 4000, windowsHide: true }
+    );
+    const parsed = parseLeagueClientCommandLine(stdout || '');
+    if (parsed) {
+      parsed.source = 'wmic';
+      return { creds: parsed, processRunning: true, diagnostic: `已从进程参数连接 (${parsed.port})` };
+    }
+  } catch {
+    // Windows 11 24H2+ removed wmic by default; continue to PowerShell
+  }
+
+  // 5. PowerShell Win32_Process inspection (10s timeout for cold starts; inspects all matching processes)
   try {
     const { stdout } = await execFileAsync(
       'powershell.exe',
@@ -74,35 +272,38 @@ export async function discoverLcuCredentials(): Promise<LcuCredentials | null> {
         '-NoProfile',
         '-NonInteractive',
         '-Command',
-        'Get-CimInstance Win32_Process -Filter "name=\'LeagueClientUx.exe\'" | Select-Object -First 1 -ExpandProperty CommandLine',
+        'Get-CimInstance Win32_Process -Filter "name=\'LeagueClientUx.exe\'" | ForEach-Object { $_.CommandLine }',
       ],
-      { timeout: 3500, windowsHide: true }
+      { timeout: 10000, windowsHide: true }
     );
     const parsed = parseLeagueClientCommandLine(stdout || '');
-    if (parsed) return parsed;
-  } catch {
-    // Fall through to lockfile discovery
-  }
-
-  // 2. Fallback: read known WeGame / Riot lockfile paths
-  for (const lfPath of COMMON_WEGAME_LOCKFILES) {
-    try {
-      const content = await fs.readFile(lfPath, 'utf8');
-      const parsed = parseLockfileContent(content);
-      if (parsed) {
-        parsed.installDir = lfPath.replace(/\\lockfile$/i, '');
-        return parsed;
-      }
-    } catch {
-      // Ignore missing paths
+    if (parsed) {
+      parsed.source = 'powershell';
+      return { creds: parsed, processRunning: true, diagnostic: `已从进程参数连接 (${parsed.port})` };
     }
+  } catch {
+    // Fall through to diagnostic check
   }
 
-  return null;
+  const processRunning = await isLeagueClientProcessRunning();
+  if (processRunning) {
+    return {
+      creds: null,
+      processRunning: true,
+      diagnostic:
+        '检测到英雄联盟已启动，但因 WeGame 管理员权限隔离或自定义目录未能自动读取；请「右键以管理员身份运行」或在设置中手动选择英雄联盟目录',
+    };
+  }
+
+  return {
+    creds: null,
+    processRunning: false,
+    diagnostic: '未检测到英雄联盟大厅进程，请先通过 WeGame 启动进入游戏大厅',
+  };
 }
 
 export interface LcuCallbacks {
-  onConnectionChange: (connected: boolean, clientPath?: string) => void;
+  onConnectionChange: (connected: boolean, clientPath?: string, diagnostic?: string) => void;
   onPhaseChange: (phase: GamePhase) => void;
   onChampSelectUpdate: (state: ChampSelectState | null) => void;
   onEndOfGame: (record: PostMatchRecord) => void;
@@ -113,6 +314,9 @@ export class LcuService {
   private ws: WebSocket | null = null;
   private pollTimer: NodeJS.Timeout | null = null;
   private connected = false;
+  private ticking = false;
+  private customGameDir?: string;
+  private lastDiagnostic = '正在等待检测国服客户端...';
   private currentQueueId = 2400;
   private patch: string;
   private callbacks: LcuCallbacks;
@@ -123,12 +327,24 @@ export class LcuService {
     this.callbacks = callbacks;
   }
 
+  setCustomGameDir(dir?: string): void {
+    this.customGameDir = dir;
+    if (!this.connected) {
+      void this.forceReconnect();
+    }
+  }
+
+  async forceReconnect(): Promise<void> {
+    this.disconnect();
+    await this.tick();
+  }
+
   start(): void {
     if (this.pollTimer) return;
     void this.tick();
     this.pollTimer = setInterval(() => {
       void this.tick();
-    }, 4000);
+    }, 4500);
   }
 
   stop(): void {
@@ -151,38 +367,58 @@ export class LcuService {
     this.creds = null;
     if (this.connected) {
       this.connected = false;
-      this.callbacks.onConnectionChange(false);
+      this.callbacks.onConnectionChange(false, undefined, this.lastDiagnostic);
       this.callbacks.onPhaseChange('Disconnected');
     }
   }
 
   private async tick(): Promise<void> {
-    if (this.connected && this.creds) {
-      // Lightweight heartbeat
-      try {
-        await this.request('/lol-gameflow/v1/gameflow-phase');
-        return;
-      } catch {
-        this.disconnect();
-      }
-    }
-
-    const found = await discoverLcuCredentials();
-    if (!found) return;
-    this.creds = found;
-
+    if (this.ticking) return;
+    this.ticking = true;
     try {
-      const phaseRaw = await this.request<string>('/lol-gameflow/v1/gameflow-phase');
-      this.connected = true;
-      this.callbacks.onConnectionChange(true, found.installDir);
-      this.handlePhase(phaseRaw);
-      this.connectWebSocket();
-      if (phaseRaw === 'ChampSelect') {
-        const session = await this.request<Record<string, unknown>>('/lol-champ-select/v1/session');
-        void this.handleChampSelectPayload(session);
+      if (this.connected && this.creds) {
+        try {
+          await this.request('/lol-gameflow/v1/gameflow-phase');
+          return;
+        } catch {
+          this.disconnect();
+        }
       }
-    } catch {
-      this.creds = null;
+
+      const discovery = await discoverLcuCredentials(this.customGameDir);
+      this.lastDiagnostic = discovery.diagnostic;
+
+      if (!discovery.creds) {
+        this.callbacks.onConnectionChange(false, undefined, discovery.diagnostic);
+        return;
+      }
+
+      this.creds = discovery.creds;
+
+      try {
+        let phaseRaw = 'None';
+        try {
+          phaseRaw = await this.request<string>('/lol-gameflow/v1/gameflow-phase');
+        } catch {
+          // Early client boot may briefly 404 gameflow-phase; verify LCU responsiveness via current-summoner
+          await this.request('/lol-summoner/v1/current-summoner');
+        }
+        this.connected = true;
+        this.lastDiagnostic = `已连接国服客户端 (端口 ${discovery.creds.port})`;
+        this.callbacks.onConnectionChange(true, discovery.creds.installDir, this.lastDiagnostic);
+        this.handlePhase(phaseRaw);
+        this.connectWebSocket();
+        if (phaseRaw === 'ChampSelect') {
+          const session = await this.request<Record<string, unknown>>('/lol-champ-select/v1/session');
+          void this.handleChampSelectPayload(session);
+        }
+      } catch {
+        this.creds = null;
+        this.lastDiagnostic = `已发现端口 ${discovery.creds.port}，但接口暂未就绪（客户端可能正在登录加载中）`;
+        this.callbacks.onConnectionChange(false, discovery.creds.installDir, this.lastDiagnostic);
+      }
+    } finally {
+      this.ticking = false;
     }
   }
 

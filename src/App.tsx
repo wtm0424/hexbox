@@ -159,6 +159,39 @@ export function App() {
               </span>
               <span className="mono">{state.connection.lcuConnected ? '在线' : '待机'}</span>
             </div>
+            {state.connection.lcuDiagnostic && !state.connection.lcuConnected && (
+              <div
+                style={{
+                  fontSize: 11,
+                  color: 'var(--amber)',
+                  lineHeight: 1.4,
+                  background: 'rgba(245, 158, 11, 0.08)',
+                  borderRadius: 6,
+                  padding: '5px 7px',
+                }}
+              >
+                {state.connection.lcuDiagnostic}
+                <div className="row" style={{ gap: 6, marginTop: 5 }}>
+                  <button
+                    className="btn btn-subtle btn-sm"
+                    style={{ padding: '2px 7px', fontSize: 11 }}
+                    onClick={async () => {
+                      await bridge.retryLcuConnect();
+                      showToast('已重新扫描国服客户端连接');
+                    }}
+                  >
+                    重连
+                  </button>
+                  <button
+                    className="btn btn-subtle btn-sm"
+                    style={{ padding: '2px 7px', fontSize: 11 }}
+                    onClick={() => setTab('calibration')}
+                  >
+                    指定目录
+                  </button>
+                </div>
+              </div>
+            )}
             <div className="status-row">
               <span>
                 <span
@@ -265,6 +298,7 @@ export function App() {
               {tab === 'calibration' && (
                 <CalibrationView
                   settings={state.settings}
+                  connection={state.connection}
                   db={defaultDatabase}
                   bridge={bridge}
                   onShowToast={showToast}

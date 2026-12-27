@@ -1,4 +1,4 @@
-import { app, BrowserWindow, globalShortcut, ipcMain, screen } from 'electron';
+import { app, BrowserWindow, dialog, globalShortcut, ipcMain, screen } from 'electron';
 import path from 'node:path';
 import { defaultDatabase } from '../src/data/database';
 import {
@@ -36,6 +36,7 @@ let settings: AppSettings = createDefaultSettings();
 let history: PostMatchRecord[] = createSeedHistory(defaultDatabase);
 let lcuConnected = false;
 let lcuClientPath: string | undefined;
+let lcuDiagnostic: string | undefined = '正在扫描国服英雄联盟客户端...';
 let liveClientConnected = false;
 let realPhase: GamePhase = 'Disconnected';
 let realChampSelect: ChampSelectState | null = null;
@@ -61,6 +62,7 @@ function getStateSnapshot(): HexPilotStateSnapshot {
     connection: {
       lcuConnected,
       lcuClientPath,
+      lcuDiagnostic,
       liveClientConnected,
       phase: activePhase,
       simulatorActive,
@@ -322,10 +324,39 @@ function setupIpc(): void {
       }
     }
 
+    if (partial.customGameDir !== undefined) {
+      lcuService.setCustomGameDir(partial.customGameDir);
+    }
+
     registerHotkeys();
     refreshAutoScanTimer();
     broadcastState();
     return settings;
+  });
+
+  ipcMain.handle('hexpilot:pick-game-dir', async () => {
+    const win = mainWindow && !mainWindow.isDestroyed() ? mainWindow : undefined;
+    const result = win
+      ? await dialog.showOpenDialog(win, {
+          title: '选择《英雄联盟》安装目录或 LeagueClient 文件夹',
+          properties: ['openDirectory'],
+        })
+      : await dialog.showOpenDialog({
+          title: '选择《英雄联盟》安装目录或 LeagueClient 文件夹',
+          properties: ['openDirectory'],
+        });
+    if (result.canceled || !result.filePaths[0]) return null;
+    const chosen = result.filePaths[0];
+    settings = { ...settings, customGameDir: chosen };
+    await storage.saveSettings(settings);
+    lcuService.setCustomGameDir(chosen);
+    broadcastState();
+    return chosen;
+  });
+
+  ipcMain.handle('hexpilot:retry-lcu', async () => {
+    await lcuService.forceReconnect();
+    broadcastState();
   });
 
   ipcMain.handle('hexpilot:toggle-overlay', async (_evt, visible?: boolean) => {
@@ -455,9 +486,10 @@ function setupIpc(): void {
 }
 
 const lcuService = new LcuService(defaultDatabase.meta.patch, {
-  onConnectionChange: (connected, clientPath) => {
+  onConnectionChange: (connected, clientPath, diagnostic) => {
     lcuConnected = connected;
-    lcuClientPath = clientPath;
+    if (clientPath) lcuClientPath = clientPath;
+    if (diagnostic) lcuDiagnostic = diagnostic;
     if (connected) simulatorActive = false;
     broadcastState();
   },
@@ -515,6 +547,9 @@ app.whenReady().then(async () => {
   lastPostMatch = history[0] || null;
   // Auto-enable simulator only if non-Windows or client not yet attached so UI is immediately rich
   simulatorActive = process.platform !== 'win32';
+  if (settings.customGameDir) {
+    lcuService.setCustomGameDir(settings.customGameDir);
+  }
 
   setupIpc();
   createMainWindow();

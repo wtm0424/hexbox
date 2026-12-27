@@ -4,7 +4,9 @@ import {
   CheckCircle2,
   Crosshair,
   Database,
+  FolderOpen,
   Maximize2,
+  RefreshCw,
   RotateCcw,
   Sliders,
   Upload,
@@ -16,18 +18,19 @@ import {
   RESOLUTION_PRESETS,
 } from '../engine/calibration';
 import { matchAugmentFromOcrText } from '../engine/ocrMatcher';
-import type { AppSettings, HexPilotAPI, NormalizedRect } from '../types/game';
+import type { AppSettings, ConnectionStatus, HexPilotAPI, NormalizedRect } from '../types/game';
 import { RarityBadge } from './Badges';
 import { CalibrationCanvas } from './CalibrationCanvas';
 
 interface Props {
   settings: AppSettings;
+  connection: ConnectionStatus;
   db: GameDatabase;
   bridge: HexPilotAPI;
   onShowToast: (msg: string) => void;
 }
 
-export const CalibrationView: React.FC<Props> = ({ settings, db, bridge, onShowToast }) => {
+export const CalibrationView: React.FC<Props> = ({ settings, connection, db, bridge, onShowToast }) => {
   const fileInputRef = useRef<HTMLInputElement>(null);
   const [bgImage, setBgImage] = useState<string | null>(null);
   const [ocrTestInput, setOcrTestInput] = useState('更方用的描准镜');
@@ -361,6 +364,53 @@ export const CalibrationView: React.FC<Props> = ({ settings, db, bridge, onShowT
                 未命中高于阈值的符文名称
               </div>
             )}
+          </div>
+
+          <div className="panel">
+            <div className="panel-header">
+              <div className="panel-title">
+                <FolderOpen size={16} color="var(--gold-bright)" />
+                国服 WeGame / 客户端连接设置
+              </div>
+              <span className={`tag-chip ${connection.lcuConnected ? 'good' : 'warn'}`}>
+                {connection.lcuConnected ? '已连接 LCU' : '等待连接'}
+              </span>
+            </div>
+            <div style={{ fontSize: 12, color: 'var(--text-secondary)', lineHeight: 1.5, marginBottom: 10 }}>
+              {connection.lcuDiagnostic ||
+                '自动通过国服注册表、盘符 lockfile 与进程参数发现客户端；若安装在自定义位置或权限受限，可在此直接指定《英雄联盟》目录（免管理员权限）。'}
+            </div>
+            <div className="row" style={{ gap: 8, marginBottom: 8 }}>
+              <input
+                className="input-field mono"
+                style={{ flex: 1, fontSize: 12 }}
+                placeholder="例如：D:\WeGameApps\英雄联盟\LeagueClient"
+                value={settings.customGameDir || connection.lcuClientPath || ''}
+                onChange={(e) => bridge.updateSettings({ customGameDir: e.target.value })}
+              />
+              {bridge.isElectron && (
+                <button
+                  className="btn btn-secondary btn-sm"
+                  onClick={async () => {
+                    const dir = await bridge.pickGameDirectory();
+                    if (dir) onShowToast(`已指定游戏目录：${dir}，正在尝试连接...`);
+                  }}
+                >
+                  <FolderOpen size={14} />
+                  浏览目录
+                </button>
+              )}
+              <button
+                className="btn btn-primary btn-sm"
+                onClick={async () => {
+                  await bridge.retryLcuConnect();
+                  onShowToast('已触发重新扫描国服客户端');
+                }}
+              >
+                <RefreshCw size={14} />
+                重连
+              </button>
+            </div>
           </div>
 
           <div className="panel">

@@ -225,12 +225,14 @@ export interface AppSettings {
   overlaySide: 'left' | 'right';
   autoScanEnabled: boolean;
   autoScanIntervalMs: number;
+  customGameDir?: string;
   calibration: CalibrationConfig;
 }
 
 export interface ConnectionStatus {
   lcuConnected: boolean;
   lcuClientPath?: string;
+  lcuDiagnostic?: string;
   liveClientConnected: boolean;
   phase: GamePhase;
   simulatorActive: boolean;
@@ -269,6 +271,8 @@ export interface HexPilotAPI {
   getState: () => Promise<HexPilotStateSnapshot>;
   onStateUpdate: (cb: (state: HexPilotStateSnapshot) => void) => () => void;
   updateSettings: (partial: Partial<AppSettings>) => Promise<AppSettings>;
+  pickGameDirectory: () => Promise<string | null>;
+  retryLcuConnect: () => Promise<void>;
   toggleOverlay: (visible?: boolean) => Promise<boolean>;
   setOverlayClickThrough: (enabled: boolean) => Promise<boolean>;
   openCalibrationOverlay: () => Promise<void>;

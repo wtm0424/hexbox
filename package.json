@@ -1,7 +1,7 @@
 {
   "name": "hexpilot",
   "productName": "HexPilot 海克斯大乱斗助手",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "description": "离线优先的《英雄联盟》海克斯大乱斗（ARAM: Mayhem）桌面悬浮窗与三选一推荐助手，支持国服 WeGame/LCU 联动与可视化屏幕区域校准。",
   "author": "HexPilot Contributors",
   "license": "MIT",

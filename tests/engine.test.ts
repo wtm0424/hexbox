@@ -7,7 +7,12 @@ import { evaluateChampSelect } from '../src/engine/champSelectEngine';
 import { matchAugmentFromOcrText } from '../src/engine/ocrMatcher';
 import { analyzePostMatch, aggregateHistoryStats } from '../src/engine/postMatchEngine';
 import { createSeedHistory, createSimulatorChampSelect } from '../src/engine/simulator';
-import { parseLeagueClientCommandLine, parseLockfileContent } from '../electron/services/lcuService';
+import {
+  buildCandidateLockfiles,
+  parseLeagueClientCommandLine,
+  parseLockfileContent,
+  parseRegistryInstallPath,
+} from '../electron/services/lcuService';
 
 describe('Offline Official Patch 16.24.1 zh_CN Database', () => {
   it('loads all 244 KIWI augments, 170+ champions, clean Howling Abyss items, and ARAM summoners', () => {
@@ -182,6 +187,18 @@ describe('China WeGame LCU Command-Line & Lockfile Parser', () => {
       password: 'SecretPass_123',
       protocol: 'https',
     });
+  });
+
+  it('extracts Tencent LOL install path from Windows reg.exe query output and expands lockfile candidates', () => {
+    const regOut = `
+HKEY_CURRENT_USER\\Software\\Tencent\\LOL
+    InstallPath    REG_SZ    E:\\Games\\英雄联盟
+`;
+    const installDir = parseRegistryInstallPath(regOut);
+    expect(installDir).toBe('E:\\Games\\英雄联盟');
+    const candidates = buildCandidateLockfiles(installDir!);
+    expect(candidates).toContain('E:\\Games\\英雄联盟\\LeagueClient\\lockfile');
+    expect(candidates).toContain('E:\\Games\\英雄联盟\\lockfile');
   });
 });
 

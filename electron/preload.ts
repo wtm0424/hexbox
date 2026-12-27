@@ -18,6 +18,8 @@ const api: HexPilotAPI = {
   },
   updateSettings: (partial: Partial<AppSettings>) =>
     ipcRenderer.invoke('hexpilot:update-settings', partial),
+  pickGameDirectory: () => ipcRenderer.invoke('hexpilot:pick-game-dir'),
+  retryLcuConnect: () => ipcRenderer.invoke('hexpilot:retry-lcu'),
   toggleOverlay: (visible?: boolean) => ipcRenderer.invoke('hexpilot:toggle-overlay', visible),
   setOverlayClickThrough: (enabled: boolean) =>
     ipcRenderer.invoke('hexpilot:set-click-through', enabled),

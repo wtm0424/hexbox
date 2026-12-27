@@ -53,6 +53,7 @@ function createWebFallbackBridge(): HexPilotAPI {
   const getSnapshot = (): HexPilotStateSnapshot => ({
     connection: {
       lcuConnected: false,
+      lcuDiagnostic: '网页预览模式（在 Windows 桌面端中会自动连接国服客户端）',
       liveClientConnected: false,
       phase: simulatorActive ? simPhase : 'Disconnected',
       simulatorActive,
@@ -93,6 +94,12 @@ function createWebFallbackBridge(): HexPilotAPI {
       }
       emit();
       return settings;
+    },
+    async pickGameDirectory() {
+      return null;
+    },
+    async retryLcuConnect() {
+      emit();
     },
     async toggleOverlay(visible) {
       settings.overlayVisible = visible ?? !settings.overlayVisible;
