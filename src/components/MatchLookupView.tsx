@@ -215,10 +215,10 @@ export const MatchLookupView: React.FC<Props> = ({
     }
   };
 
-  const runLiveScout = async () => {
+  const runLiveScout = async (force = false) => {
     setScoutLoading(true);
     try {
-      const res = await bridge.fetchLiveTenPlayerScout();
+      const res = await bridge.fetchLiveTenPlayerScout({ force });
       setScoutResult(res);
       if (!res.ok && res.error) {
         onShowToast(res.error);
@@ -1658,7 +1658,7 @@ export const MatchLookupView: React.FC<Props> = ({
                   )}
                   <button
                     className="btn btn-primary btn-sm"
-                    onClick={() => void runLiveScout()}
+                    onClick={() => void runLiveScout(true)}
                     disabled={scoutLoading}
                   >
                     <RefreshCw size={13} className={scoutLoading ? 'spin' : undefined} />

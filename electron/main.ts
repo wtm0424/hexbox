@@ -554,13 +554,14 @@ function registerHotkeys(): void {
 }
 
 async function triggerQuickHorseChatSend(): Promise<void> {
-  const activePhase = getStateSnapshot().connection.phase;
+  const snapshot = getStateSnapshot();
+  const activePhase = snapshot.connection.phase;
   let lines = quickChatDraft.lines;
   if (lines.length === 0) {
     const scout =
       simulatorActive && !lcuConnected
         ? createDemoLiveScout(activeDatabase)
-        : await matchQueryService.fetchLiveTenPlayerScout();
+        : await matchQueryService.fetchLiveTenPlayerScout({ phase: activePhase });
     if (scout.ok) {
       const rules = normalizeHorseRules(settings.horseRules);
       const report = evaluateHorseMatchup({
@@ -710,12 +711,18 @@ function setupIpc(): void {
     }
   );
 
-  ipcMain.handle('hexpilot:fetch-live-scout', async () => {
-    if (simulatorActive && !lcuConnected) {
-      return createDemoLiveScout(activeDatabase);
+  ipcMain.handle(
+    'hexpilot:fetch-live-scout',
+    async (_evt, opts?: { force?: boolean }) => {
+      if (simulatorActive && !lcuConnected) {
+        return createDemoLiveScout(activeDatabase);
+      }
+      return matchQueryService.fetchLiveTenPlayerScout({
+        phase: getStateSnapshot().connection.phase,
+        force: Boolean(opts?.force),
+      });
     }
-    return matchQueryService.fetchLiveTenPlayerScout();
-  });
+  );
 
   ipcMain.handle('hexpilot:send-chat-messages', async (_evt, req: ChatSendRequest) => {
     return chatSendService.sendMessages(
@@ -906,8 +913,21 @@ const lcuService = new LcuService(defaultDatabase.meta.patch, {
     if (phase === 'ChampSelect' || phase === 'Lobby') {
       realLiveMatch = null;
     }
-    if (phase !== prevPhase && (phase === 'ChampSelect' || phase === 'InProgress')) {
-      maybeAutoShowOverlay();
+    if (phase !== 'ChampSelect') {
+      realChampSelect = null;
+    }
+    if (phase !== prevPhase) {
+      quickChatDraft = { lines: [], allChat: false };
+      matchQueryService.resetScoutCache({
+        clearPlayerHistory:
+          prevPhase === 'InProgress' ||
+          phase === 'EndOfGame' ||
+          phase === 'Lobby' ||
+          phase === 'Idle',
+      });
+      if (phase === 'ChampSelect' || phase === 'InProgress') {
+        maybeAutoShowOverlay();
+      }
     }
     broadcastState();
   },
@@ -920,6 +940,8 @@ const lcuService = new LcuService(defaultDatabase.meta.patch, {
     if (record.pickedAugmentIds.length === 0 && realLiveMatch?.pickedAugmentIds.length) {
       record.pickedAugmentIds = [...realLiveMatch.pickedAugmentIds];
     }
+    matchQueryService.resetScoutCache({ clearPlayerHistory: true });
+    quickChatDraft = { lines: [], allChat: false };
     lastPostMatch = record;
     history = [record, ...history.filter((r) => r.id !== record.id)].slice(0, 200);
     void storage.saveHistory(history);
@@ -935,9 +957,15 @@ const liveClientService = new LiveClientService(defaultDatabase, (connected, pat
   liveClientConnected = connected;
   if (!connected) {
     realLiveMatch = null;
+    if (wasConnected) {
+      matchQueryService.resetScoutCache({ clearPlayerHistory: true });
+      quickChatDraft = { lines: [], allChat: false };
+    }
   } else if (patchData) {
     simulatorActive = false;
     if (!wasConnected) {
+      matchQueryService.resetScoutCache();
+      quickChatDraft = { lines: [], allChat: false };
       maybeAutoShowOverlay();
     }
     realLiveMatch = {

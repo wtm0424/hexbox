@@ -5,9 +5,11 @@ import { evaluateAugmentChoices, rankAllAugmentsForChampion } from '../engine/au
 import { recommendBuild } from '../engine/buildEngine';
 import { evaluateChampSelect } from '../engine/champSelectEngine';
 import {
+  buildChampSelectRosterKey,
   buildHorseChatLines,
   evaluateHorseMatchup,
-  teammateProfilesToScoutPlayers,
+  normalizeHorseRules,
+  selectFreshHorseInputs,
 } from '../engine/horseEngine';
 import type {
   Augment,
@@ -39,19 +41,39 @@ export const OverlayHud: React.FC<Props> = ({
   const [liveScout, setLiveScout] = useState<LiveTenPlayerScoutResult | null>(null);
   const [sendingChat, setSendingChat] = useState(false);
 
+  const champSelectRosterKey = useMemo(
+    () => buildChampSelectRosterKey(champSelect?.teammates),
+    [champSelect?.teammates]
+  );
+
+  const normRules = useMemo(
+    () => normalizeHorseRules(settings.horseRules),
+    [settings.horseRules]
+  );
+
   useEffect(() => {
+    setLiveScout(null);
     if (connection.phase !== 'ChampSelect' && connection.phase !== 'InProgress') return;
     let active = true;
     void bridge
-      .fetchLiveTenPlayerScout()
+      .fetchLiveTenPlayerScout({ force: false })
       .then((res) => {
         if (active) setLiveScout(res);
       })
-      .catch(() => {});
+      .catch(() => {
+        if (active) setLiveScout(null);
+      });
     return () => {
       active = false;
     };
-  }, [bridge, connection.phase, connection.simulatorActive, connection.lcuConnected]);
+  }, [
+    bridge,
+    connection.phase,
+    connection.simulatorActive,
+    connection.lcuConnected,
+    connection.liveClientConnected,
+    champSelectRosterKey,
+  ]);
 
   const myChampion = useMemo(() => {
     const id =
@@ -112,15 +134,13 @@ export const OverlayHud: React.FC<Props> = ({
   }, [myChampion, db]);
 
   const horseReport = useMemo(() => {
-    const allies =
-      liveScout?.ok && liveScout.allies.length > 0
-        ? liveScout.allies
-        : champSelect?.teammates
-          ? teammateProfilesToScoutPlayers(champSelect.teammates, 'ally')
-          : [];
-    const enemies = liveScout?.ok ? liveScout.enemies : [];
-    return evaluateHorseMatchup({ allies, enemies, db, rules: settings.horseRules });
-  }, [liveScout, champSelect?.teammates, db, settings.horseRules]);
+    const { allies, enemies } = selectFreshHorseInputs({
+      phase: connection.phase,
+      liveScout,
+      champSelectTeammates: champSelect?.teammates,
+    });
+    return evaluateHorseMatchup({ allies, enemies, db, rules: normRules });
+  }, [connection.phase, liveScout, champSelect?.teammates, db, normRules]);
 
   useEffect(() => {
     const unsub = bridge.onToast?.((msg) => {
@@ -403,12 +423,13 @@ export const OverlayHud: React.FC<Props> = ({
               <div className="overlay-card">
                 <div className="row" style={{ justifyContent: 'space-between', gap: 6 }}>
                   <span style={{ fontSize: 11.5, fontWeight: 700, color: 'var(--gold-bright)' }}>
-                    敌我上/下等马速览
+                    选人{normRules.labels.top}/{normRules.labels.bottom}速览
                   </span>
                   <button
                     className="btn btn-secondary btn-sm"
                     style={{ padding: '2px 7px', fontSize: 10.5 }}
                     disabled={sendingChat}
+                    title="通过官方 LCU 接口直发到选人聊天室"
                     onClick={() => void handleQuickSendHorseChat()}
                   >
                     <Send size={11} />
@@ -418,7 +439,7 @@ export const OverlayHud: React.FC<Props> = ({
                 {horseReport.allies.topHorse && (
                   <div className="row" style={{ justifyContent: 'space-between', fontSize: 11 }}>
                     <span style={{ color: 'var(--emerald)', fontWeight: 700 }}>
-                      ★ 我方上：{horseReport.allies.topHorse.championName}({horseReport.allies.topHorse.shortName})
+                      ★ 我方{normRules.labels.top}：{horseReport.allies.topHorse.championName}({horseReport.allies.topHorse.shortName})
                     </span>
                     <span className="mono" style={{ color: 'var(--text-secondary)' }}>
                       {horseReport.allies.topHorse.recentWinRate}%
@@ -428,7 +449,7 @@ export const OverlayHud: React.FC<Props> = ({
                 {horseReport.allies.bottomHorse && (
                   <div className="row" style={{ justifyContent: 'space-between', fontSize: 11 }}>
                     <span style={{ color: 'var(--coral)', fontWeight: 700 }}>
-                      ▼ {horseReport.allies.bottomHorse.horseTier === 'bottom' ? '我方牛马' : '我方下'}：{horseReport.allies.bottomHorse.championName}({horseReport.allies.bottomHorse.shortName})
+                      ▼ 我方{horseReport.allies.bottomHorse.horseTier === 'bottom' ? normRules.labels.bottom : normRules.labels.lower}：{horseReport.allies.bottomHorse.championName}({horseReport.allies.bottomHorse.shortName})
                     </span>
                     <span className="mono" style={{ color: 'var(--text-secondary)' }}>
                       {horseReport.allies.bottomHorse.recentWinRate}%
@@ -438,7 +459,7 @@ export const OverlayHud: React.FC<Props> = ({
                 {horseReport.enemies.topHorse && (
                   <div className="row" style={{ justifyContent: 'space-between', fontSize: 11 }}>
                     <span style={{ color: 'var(--amber)', fontWeight: 700 }}>
-                      ★ 敌方上：{horseReport.enemies.topHorse.championName}({horseReport.enemies.topHorse.shortName})
+                      ★ 敌方{normRules.labels.top}：{horseReport.enemies.topHorse.championName}({horseReport.enemies.topHorse.shortName})
                     </span>
                     <span className="mono" style={{ color: 'var(--text-secondary)' }}>
                       {horseReport.enemies.topHorse.recentWinRate}%
@@ -448,7 +469,7 @@ export const OverlayHud: React.FC<Props> = ({
                 {horseReport.enemies.bottomHorse && (
                   <div className="row" style={{ justifyContent: 'space-between', fontSize: 11 }}>
                     <span style={{ color: 'var(--teal)', fontWeight: 700 }}>
-                      ▼ {horseReport.enemies.bottomHorse.horseTier === 'bottom' ? '敌方牛马' : '敌方下'}：{horseReport.enemies.bottomHorse.championName}({horseReport.enemies.bottomHorse.shortName})
+                      ▼ 敌方{horseReport.enemies.bottomHorse.horseTier === 'bottom' ? normRules.labels.bottom : normRules.labels.lower}：{horseReport.enemies.bottomHorse.championName}({horseReport.enemies.bottomHorse.shortName})
                     </span>
                     <span className="mono" style={{ color: 'var(--text-secondary)' }}>
                       {horseReport.enemies.bottomHorse.recentWinRate}%
@@ -721,22 +742,26 @@ export const OverlayHud: React.FC<Props> = ({
               <div className="overlay-card">
                 <div className="row" style={{ justifyContent: 'space-between', gap: 6 }}>
                   <span style={{ fontSize: 11.5, fontWeight: 700, color: 'var(--gold-bright)' }}>
-                    本局上/下等马速览
+                    本局{normRules.labels.top}/{normRules.labels.bottom}速览
                   </span>
                   <button
                     className="btn btn-secondary btn-sm"
                     style={{ padding: '2px 7px', fontSize: 10.5 }}
                     disabled={sendingChat}
+                    title="复制单行文案到剪贴板（适合贴到开黑群/语音；LOL 局内原生禁用外部 Ctrl+V，推荐直接看悬浮窗）"
                     onClick={() => void handleQuickSendHorseChat()}
                   >
                     <Send size={11} />
-                    {sendingChat ? '处理中' : `复制播报 (${settings.chatSendHotkey || 'PageDown'})`}
+                    {sendingChat ? '处理中' : '复制给开黑群'}
                   </button>
+                </div>
+                <div style={{ fontSize: 10.5, color: 'var(--text-muted)' }}>
+                  {horseReport.advantageLabel}
                 </div>
                 {horseReport.allies.topHorse && (
                   <div className="row" style={{ justifyContent: 'space-between', fontSize: 11 }}>
                     <span style={{ color: 'var(--emerald)', fontWeight: 700 }}>
-                      ★ 我方上：{horseReport.allies.topHorse.championName}({horseReport.allies.topHorse.shortName})
+                      ★ 我方{normRules.labels.top}：{horseReport.allies.topHorse.championName}({horseReport.allies.topHorse.shortName})
                     </span>
                     <span className="mono" style={{ color: 'var(--text-secondary)' }}>
                       {horseReport.allies.topHorse.recentWinRate}%
@@ -746,7 +771,7 @@ export const OverlayHud: React.FC<Props> = ({
                 {horseReport.allies.bottomHorse && (
                   <div className="row" style={{ justifyContent: 'space-between', fontSize: 11 }}>
                     <span style={{ color: 'var(--coral)', fontWeight: 700 }}>
-                      ▼ {horseReport.allies.bottomHorse.horseTier === 'bottom' ? '我方牛马' : '我方下'}：{horseReport.allies.bottomHorse.championName}({horseReport.allies.bottomHorse.shortName})
+                      ▼ 我方{horseReport.allies.bottomHorse.horseTier === 'bottom' ? normRules.labels.bottom : normRules.labels.lower}：{horseReport.allies.bottomHorse.championName}({horseReport.allies.bottomHorse.shortName})
                     </span>
                     <span className="mono" style={{ color: 'var(--text-secondary)' }}>
                       {horseReport.allies.bottomHorse.recentWinRate}%
@@ -756,7 +781,7 @@ export const OverlayHud: React.FC<Props> = ({
                 {horseReport.enemies.topHorse && (
                   <div className="row" style={{ justifyContent: 'space-between', fontSize: 11 }}>
                     <span style={{ color: 'var(--amber)', fontWeight: 700 }}>
-                      ★ 敌方上：{horseReport.enemies.topHorse.championName}({horseReport.enemies.topHorse.shortName})
+                      ★ 敌方{normRules.labels.top}：{horseReport.enemies.topHorse.championName}({horseReport.enemies.topHorse.shortName})
                     </span>
                     <span className="mono" style={{ color: 'var(--text-secondary)' }}>
                       {horseReport.enemies.topHorse.recentWinRate}%
@@ -766,7 +791,7 @@ export const OverlayHud: React.FC<Props> = ({
                 {horseReport.enemies.bottomHorse && (
                   <div className="row" style={{ justifyContent: 'space-between', fontSize: 11 }}>
                     <span style={{ color: 'var(--teal)', fontWeight: 700 }}>
-                      ▼ {horseReport.enemies.bottomHorse.horseTier === 'bottom' ? '敌方牛马' : '敌方下'}：{horseReport.enemies.bottomHorse.championName}({horseReport.enemies.bottomHorse.shortName})
+                      ▼ 敌方{horseReport.enemies.bottomHorse.horseTier === 'bottom' ? normRules.labels.bottom : normRules.labels.lower}：{horseReport.enemies.bottomHorse.championName}({horseReport.enemies.bottomHorse.shortName})
                     </span>
                     <span className="mono" style={{ color: 'var(--text-secondary)' }}>
                       {horseReport.enemies.bottomHorse.recentWinRate}%

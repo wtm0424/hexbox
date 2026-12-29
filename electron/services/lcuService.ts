@@ -320,7 +320,10 @@ export class LcuService {
   private currentQueueId = 2400;
   private patch: string;
   private callbacks: LcuCallbacks;
-  private teammateCache = new Map<string, TeammateProfile>();
+  private teammateCache = new Map<string, { at: number; profile: TeammateProfile }>();
+  private champSelectGen = 0;
+  private lastPhase: GamePhase = 'Disconnected';
+  private lastChampSelectChatId: string | null = null;
 
   constructor(patch: string, callbacks: LcuCallbacks) {
     this.patch = patch;
@@ -364,6 +367,10 @@ export class LcuService {
   }
 
   private disconnect(): void {
+    this.champSelectGen++;
+    this.lastChampSelectChatId = null;
+    this.lastPhase = 'Disconnected';
+    this.teammateCache.clear();
     if (this.ws) {
       try {
         this.ws.close();
@@ -542,16 +549,25 @@ export class LcuService {
         '/lol-chat/v1/conversations'
       );
       const list = Array.isArray(conversations) ? conversations : [];
+      const reversed = [...list].reverse();
       const target =
-        list.find((c) => c.type === 'championSelect' && c.id) ||
-        list.find((c) => c.type === 'customGame' && c.id) ||
-        list.find((c) => c.type === 'lobby' && c.id);
+        (this.lastChampSelectChatId
+          ? reversed.find(
+              (c) =>
+                c.id &&
+                (c.id === this.lastChampSelectChatId ||
+                  c.id.includes(this.lastChampSelectChatId!))
+            )
+          : undefined) ||
+        reversed.find((c) => c.type === 'championSelect' && c.id) ||
+        reversed.find((c) => c.type === 'customGame' && c.id) ||
+        reversed.find((c) => c.type === 'lobby' && c.id);
 
       if (!target?.id) {
         return {
           ok: false,
           sentCount: 0,
-          error: '未找到活跃的选人/房间聊天室（进入选人阶段后即可直发，对局内请使用「复制播报」后自行粘贴）',
+          error: '未找到活跃的选人/房间聊天室（请在选人阶段直发；对局内英雄联盟客户端原生禁用外部粘贴，推荐直接查看悬浮窗）',
         };
       }
 
@@ -640,6 +656,24 @@ export class LcuService {
       EndOfGame: 'EndOfGame',
     };
     const phase = map[rawPhase] || 'Idle';
+    const prevPhase = this.lastPhase;
+    this.lastPhase = phase;
+
+    if (phase !== prevPhase) {
+      if (phase !== 'ChampSelect') {
+        this.champSelectGen++;
+        this.lastChampSelectChatId = null;
+      }
+      if (
+        prevPhase === 'InProgress' ||
+        phase === 'EndOfGame' ||
+        phase === 'Lobby' ||
+        phase === 'Idle'
+      ) {
+        this.teammateCache.clear();
+      }
+    }
+
     this.callbacks.onPhaseChange(phase);
     if (phase !== 'ChampSelect') {
       this.callbacks.onChampSelectUpdate(null);
@@ -662,13 +696,30 @@ export class LcuService {
     }
   }
 
+  private getFreshCachedTeammate(puuid: string): TeammateProfile | undefined {
+    if (!puuid) return undefined;
+    const entry = this.teammateCache.get(puuid);
+    if (!entry) return undefined;
+    if (Date.now() - entry.at > 90_000) {
+      this.teammateCache.delete(puuid);
+      return undefined;
+    }
+    return entry.profile;
+  }
+
   private async handleChampSelectPayload(data: Record<string, unknown>): Promise<void> {
+    const myGen = ++this.champSelectGen;
     const myTeam = Array.isArray(data.myTeam) ? (data.myTeam as Array<Record<string, unknown>>) : [];
     const localCellId = Number(data.localPlayerCellId ?? -1);
     const benchChampions = Array.isArray(data.benchChampions)
       ? (data.benchChampions as Array<Record<string, unknown>>)
       : [];
     const timer = (data.timer || {}) as Record<string, unknown>;
+    const chatDetails = (data.chatDetails || {}) as Record<string, unknown>;
+    const mucId = String(chatDetails.multiUserChatId || chatDetails.chatRoomName || '').trim();
+    if (mucId) {
+      this.lastChampSelectChatId = mucId;
+    }
 
     const me = myTeam.find((p) => Number(p.cellId) === localCellId) || myTeam[0];
     const myChampionId = Number(me?.championId || me?.championPickIntent || 0);
@@ -685,7 +736,7 @@ export class LcuService {
     const immediateTeammates: TeammateProfile[] = myTeam.map((member, idx) => {
       const puuid = String(member.puuid || '');
       const championId = Number(member.championId || member.championPickIntent || 0);
-      const cached = puuid ? this.teammateCache.get(puuid) : undefined;
+      const cached = this.getFreshCachedTeammate(puuid);
       if (cached) return { ...cached, championId };
       return {
         puuid: puuid || `slot-${idx}`,
@@ -713,7 +764,7 @@ export class LcuService {
     // 2. Enrich uncached teammates asynchronously in the background
     const hasUncached = myTeam.some((m) => {
       const p = String(m.puuid || '');
-      return Boolean(p && !this.teammateCache.has(p));
+      return Boolean(p && !this.getFreshCachedTeammate(p));
     });
     if (!hasUncached) return;
 
@@ -721,13 +772,18 @@ export class LcuService {
       myTeam.map(async (member) => {
         const puuid = String(member.puuid || '');
         const championId = Number(member.championId || member.championPickIntent || 0);
-        const cached = puuid ? this.teammateCache.get(puuid) : undefined;
+        const cached = this.getFreshCachedTeammate(puuid);
         if (cached) return { ...cached, championId };
         const profile = await this.fetchTeammateRecentStats(puuid, championId);
-        if (puuid) this.teammateCache.set(puuid, profile);
+        if (puuid) this.teammateCache.set(puuid, { at: Date.now(), profile });
         return profile;
       })
     );
+
+    // Discard stale async completion if phase left ChampSelect or a newer ChampSelect event superseded it
+    if (this.champSelectGen !== myGen || this.lastPhase !== 'ChampSelect') {
+      return;
+    }
 
     this.callbacks.onChampSelectUpdate({
       queueId: this.currentQueueId,

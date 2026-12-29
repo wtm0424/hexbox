@@ -792,3 +792,166 @@ describe('3-Pick-1 & 4-Pick-1 (Maestro Jhin) Adaptive Support', () => {
     expect(decision.recommendations.map((r) => r.rank)).toEqual([1, 2, 3, 4]);
   });
 });
+
+describe('ChampSelect Scout Freshness & Clipboard Broadcast Guard (v1.6.1)', () => {
+  it('never uses stale gameflow teamOne/teamTwo during ChampSelect, Lobby, or EndOfGame', async () => {
+    const { resolveScoutSourceMode } = await import('../electron/services/sgpService');
+
+    expect(resolveScoutSourceMode('ChampSelect', 'ChampSelect')).toBe('champ-select');
+    expect(resolveScoutSourceMode('InProgress', 'ChampSelect')).toBe('champ-select');
+    expect(resolveScoutSourceMode('ChampSelect', 'Lobby')).toBe('champ-select');
+    expect(resolveScoutSourceMode('Lobby', 'Lobby')).toBe('none');
+    expect(resolveScoutSourceMode('EndOfGame', 'EndOfGame')).toBe('none');
+    expect(resolveScoutSourceMode('Idle', 'None')).toBe('none');
+    expect(resolveScoutSourceMode('InProgress', 'GameStart')).toBe('in-progress');
+    expect(resolveScoutSourceMode('InProgress', 'InProgress')).toBe('in-progress');
+    expect(resolveScoutSourceMode('InProgress', 'Reconnect')).toBe('in-progress');
+  });
+
+  it('rejects previous-match scout data in ChampSelect and syncs live champion swaps', async () => {
+    const { buildChampSelectRosterKey, selectFreshHorseInputs } = await import(
+      '../src/engine/horseEngine'
+    );
+
+    const newLobbyTeammates = [
+      {
+        puuid: 'new-p1',
+        summonerName: '新队友一#111',
+        championId: 222,
+        recentGames: 10,
+        recentWinRate: 70,
+        avgKda: '4.50',
+        avgDamageShare: 22,
+        streak: 3,
+        badge: '3连胜大腿',
+        note: '',
+      },
+      {
+        puuid: 'new-p2',
+        summonerName: '新队友二#222',
+        championId: 99,
+        recentGames: 10,
+        recentWinRate: 40,
+        avgKda: '2.10',
+        avgDamageShare: 18,
+        streak: -2,
+        badge: '发挥平稳',
+        note: '',
+      },
+    ];
+
+    // Order-independent roster key ignores placeholder slot-* entries
+    expect(
+      buildChampSelectRosterKey([
+        ...newLobbyTeammates.slice().reverse(),
+        { ...newLobbyTeammates[0], puuid: 'slot-0' },
+      ])
+    ).toBe('new-p1,new-p2');
+
+    // Scenario A: Stale scout from last game (different PUUIDs + sourcePhase InProgress + enemies)
+    const staleScout = {
+      ok: true,
+      channel: 'sgp' as const,
+      sourcePhase: 'InProgress' as const,
+      updatedAt: new Date().toISOString(),
+      allies: [
+        {
+          puuid: 'old-game-p1',
+          riotId: '上把大腿#999',
+          team: 'ally' as const,
+          championId: 157,
+          recentGames: 12,
+          recentWinRate: 83,
+          mayhemGames: 8,
+          mayhemWinRate: 88,
+          avgKda: '5.60',
+          streak: 6,
+          badge: '6连胜大腿',
+          topChampionIds: [],
+        },
+      ],
+      enemies: [
+        {
+          puuid: 'old-enemy-1',
+          riotId: '上把对手#888',
+          team: 'enemy' as const,
+          championId: 238,
+          recentGames: 12,
+          recentWinRate: 75,
+          mayhemGames: 6,
+          mayhemWinRate: 75,
+          avgKda: '4.10',
+          streak: 3,
+          badge: '3连胜',
+          topChampionIds: [],
+        },
+      ],
+    };
+
+    const guarded = selectFreshHorseInputs({
+      phase: 'ChampSelect',
+      liveScout: staleScout,
+      champSelectTeammates: newLobbyTeammates,
+    });
+    expect(guarded.isStaleScout).toBe(true);
+    expect(guarded.allies.map((a) => a.puuid)).toEqual(['new-p1', 'new-p2']);
+    expect(guarded.enemies).toEqual([]);
+
+    // Scenario B: Fresh ChampSelect scout matching current lobby -> syncs bench champion swap (222 -> 81)
+    const freshChampSelectScout = {
+      ok: true,
+      channel: 'sgp' as const,
+      sourcePhase: 'ChampSelect' as const,
+      updatedAt: new Date().toISOString(),
+      allies: [
+        {
+          puuid: 'new-p1',
+          riotId: '队友 new-p',
+          team: 'ally' as const,
+          championId: 222,
+          recentGames: 12,
+          recentWinRate: 75,
+          mayhemGames: 9,
+          mayhemWinRate: 78,
+          avgKda: '4.80',
+          streak: 4,
+          badge: '4连胜大腿',
+          topChampionIds: [222],
+        },
+      ],
+      enemies: [],
+    };
+    const swappedTeammates = [
+      { ...newLobbyTeammates[0], championId: 81 }, // swapped to Ezreal on bench
+      newLobbyTeammates[1],
+    ];
+    const synced = selectFreshHorseInputs({
+      phase: 'ChampSelect',
+      liveScout: freshChampSelectScout,
+      champSelectTeammates: swappedTeammates,
+    });
+    expect(synced.isStaleScout).toBe(false);
+    expect(synced.allies[0].championId).toBe(81);
+    expect(synced.allies[0].riotId).toBe('新队友一#111');
+  });
+
+  it('formats concise 2-line broadcast into single-line clipboard text and preserves multi-line for long full rosters', async () => {
+    const { formatClipboardBroadcast } = await import('../src/engine/horseEngine');
+
+    const summary = formatClipboardBroadcast([
+      '[我方] 核心大腿:金克丝 胜率72% KDA4.6 | 状态低迷:布兰德 胜率35% KDA1.8',
+      '[敌方] 核心大腿:拉克丝 胜率69% KDA5.1 | 状态起伏:亚索 胜率41% KDA2.1',
+    ]);
+    expect(summary).not.toContain('\n');
+    expect(summary).toContain(' ｜ ');
+
+    const fullRoster = formatClipboardBroadcast([
+      '[我方1] ★大腿:金克丝(72%) / 稳健:拉克丝(55%) / 稳健:娜美(52%)',
+      '[我方2] ▼起伏:石头人(44%) / ▼低迷:布兰德(33%)',
+      '[敌方1] ★大腿:女警(70%) / 稳健:泽拉斯(56%) / 稳健:锤石(51%)',
+      '[敌方2] ▼起伏:盖伦(42%) / ▼低迷:亚索(31%)',
+    ]);
+    expect(fullRoster.split('\n').length).toBe(4);
+  });
+});
+

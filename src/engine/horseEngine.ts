@@ -1,5 +1,11 @@
 import type { GameDatabase } from '../data/database';
-import type { HorseTierRuleConfig, LiveScoutPlayer, TeammateProfile } from '../types/game';
+import type {
+  GamePhase,
+  HorseTierRuleConfig,
+  LiveScoutPlayer,
+  LiveTenPlayerScoutResult,
+  TeammateProfile,
+} from '../types/game';
 
 export type HorseTier = 'top' | 'mid' | 'lower' | 'bottom' | 'unknown';
 
@@ -271,6 +277,130 @@ export function teammateProfilesToScoutPlayers(
     badge: tm.badge,
     topChampionIds: [],
   }));
+}
+
+/**
+ * Computes a stable, order-independent roster key for the current ChampSelect ally PUUIDs
+ * (ignoring placeholder `slot-*` IDs before LCU fills real PUUIDs).
+ */
+export function buildChampSelectRosterKey(teammates?: TeammateProfile[]): string {
+  if (!teammates || teammates.length === 0) return '';
+  return teammates
+    .map((t) => String(t.puuid || '').trim())
+    .filter((p) => Boolean(p) && !p.startsWith('slot-'))
+    .sort()
+    .join(',');
+}
+
+/**
+ * Selects fresh ally/enemy scout inputs while strictly preventing previous-match scout data
+ * from leaking into a new ChampSelect lobby, and keeping live champion swaps synchronized.
+ */
+export function selectFreshHorseInputs(params: {
+  phase: GamePhase;
+  liveScout: LiveTenPlayerScoutResult | null;
+  champSelectTeammates?: TeammateProfile[];
+}): {
+  allies: LiveScoutPlayer[];
+  enemies: LiveScoutPlayer[];
+  isStaleScout: boolean;
+} {
+  const { phase, liveScout, champSelectTeammates } = params;
+  const fallbackAllies = champSelectTeammates
+    ? teammateProfilesToScoutPlayers(champSelectTeammates, 'ally')
+    : [];
+
+  if (phase === 'ChampSelect') {
+    const csMap = new Map<string, TeammateProfile>();
+    const realCsPuuids = new Set<string>();
+    for (const tm of champSelectTeammates || []) {
+      const p = String(tm.puuid || '').trim();
+      if (p && !p.startsWith('slot-')) {
+        csMap.set(p, tm);
+        realCsPuuids.add(p);
+      }
+    }
+
+    if (!liveScout?.ok || liveScout.allies.length === 0) {
+      return { allies: fallbackAllies, enemies: [], isStaleScout: false };
+    }
+
+    // Never accept an InProgress 10-player scout snapshot inside ChampSelect
+    if (liveScout.sourcePhase === 'InProgress') {
+      return { allies: fallbackAllies, enemies: [], isStaleScout: true };
+    }
+
+    // When ChampSelect has real ally PUUIDs, verify liveScout allies belong to THIS lobby
+    if (realCsPuuids.size > 0) {
+      const isDemoScout = liveScout.channel === 'demo';
+      if (!isDemoScout) {
+        const matchCount = liveScout.allies.filter((a) => realCsPuuids.has(a.puuid)).length;
+        const hasForeignAlly = liveScout.allies.some((a) => !realCsPuuids.has(a.puuid));
+        if (matchCount === 0 || hasForeignAlly) {
+          return { allies: fallbackAllies, enemies: [], isStaleScout: true };
+        }
+      }
+
+      // Sync latest champion swaps & resolved names from ChampSelect teammates in real time
+      const syncedAllies = liveScout.allies.map((ally) => {
+        const liveTm = csMap.get(ally.puuid);
+        if (!liveTm) return ally;
+        const freshChampId = liveTm.championId > 0 ? liveTm.championId : ally.championId;
+        const betterName =
+          ally.riotId.startsWith('队友 ') &&
+          liveTm.summonerName &&
+          !liveTm.summonerName.startsWith('召唤师 ') &&
+          !liveTm.summonerName.startsWith('队友 ')
+            ? liveTm.summonerName
+            : ally.riotId;
+        return {
+          ...ally,
+          championId: freshChampId,
+          riotId: betterName,
+        };
+      });
+
+      return {
+        allies: syncedAllies,
+        enemies: liveScout.enemies,
+        isStaleScout: false,
+      };
+    }
+
+    return {
+      allies: liveScout.allies,
+      enemies: liveScout.enemies,
+      isStaleScout: false,
+    };
+  }
+
+  // InProgress / other phases: use full 10-player live scout when available
+  const scoutAllies = liveScout?.ok && liveScout.allies.length > 0 ? liveScout.allies : null;
+  const scoutEnemies = liveScout?.ok && liveScout.enemies.length > 0 ? liveScout.enemies : [];
+  return {
+    allies: scoutAllies || fallbackAllies,
+    enemies: scoutEnemies,
+    isStaleScout: false,
+  };
+}
+
+/**
+ * Formats broadcast lines for OS clipboard copy:
+ * joins concise 1-2 line summaries into a single line (no `\n`) so single-line chat inputs
+ * (such as ChampSelect/Lobby chat) never truncate or reject pasted text, while keeping multi-line
+ * layout for longer 3-4 line full-roster reports meant for group/voice chats.
+ */
+export function formatClipboardBroadcast(lines: string[]): string {
+  const clean = (lines || [])
+    .map((l) => String(l || '').replace(/\r?\n/g, ' ').trim())
+    .filter(Boolean)
+    .slice(0, 4);
+  if (clean.length <= 1) return clean[0] || '';
+  const singleLine = clean.join(' ｜ ');
+  if (clean.length <= 2 && singleLine.length <= 165) {
+    return singleLine;
+  }
+  return clean.join('\n');
 }
 
 export function evaluateHorseMatchup(params: {

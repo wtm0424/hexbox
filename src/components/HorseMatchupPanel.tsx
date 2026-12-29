@@ -15,7 +15,7 @@ import {
   buildHorseChatLines,
   evaluateHorseMatchup,
   normalizeHorseRules,
-  teammateProfilesToScoutPlayers,
+  selectFreshHorseInputs,
   type HorseChatDetail,
   type HorseChatScope,
   type HorseEvaluatedPlayer,
@@ -88,18 +88,16 @@ export const HorseMatchupPanel: React.FC<Props> = ({
     });
   };
 
-  // Prefer SGP/LCU 10-player scout when available; fall back to ChampSelect teammates so allies render instantly
-  const { alliesInput, enemiesInput } = useMemo(() => {
-    const scoutAllies = liveScout?.ok && liveScout.allies.length > 0 ? liveScout.allies : null;
-    const scoutEnemies = liveScout?.ok && liveScout.enemies.length > 0 ? liveScout.enemies : [];
-    const fallbackAllies = champSelectTeammates
-      ? teammateProfilesToScoutPlayers(champSelectTeammates, 'ally')
-      : [];
-    return {
-      alliesInput: scoutAllies || fallbackAllies,
-      enemiesInput: scoutEnemies,
-    };
-  }, [liveScout, champSelectTeammates]);
+  // Strictly guard against previous-match scout data leaking into ChampSelect and sync live champion swaps
+  const { allies: alliesInput, enemies: enemiesInput } = useMemo(
+    () =>
+      selectFreshHorseInputs({
+        phase,
+        liveScout,
+        champSelectTeammates,
+      }),
+    [phase, liveScout, champSelectTeammates]
+  );
 
   const report = useMemo(
     () =>
@@ -529,8 +527,8 @@ export const HorseMatchupPanel: React.FC<Props> = ({
               onClick={() => void handleSend('champ-select')}
               title={
                 strictReadOnlyMode
-                  ? '已在「设置中心 → 常规与安全」开启纯只读安全模式，禁止一切 LCU 写请求；请使用右侧剪贴板复制'
-                  : '通过拳头官方本机 LCU 聊天接口直接发到选人阶段聊天室（零按键模拟、650ms 防限流、5秒冷却）'
+                  ? '已在「设置中心 → 常规与安全」开启纯只读安全模式，禁止一切 LCU 写请求；请使用右侧复制'
+                  : '通过拳头官方本机 LCU 聊天接口直接发到选人阶段聊天室（实测直达、零按键模拟、650ms 防限流、5秒冷却）'
               }
             >
               <Send size={13} />
@@ -543,15 +541,31 @@ export const HorseMatchupPanel: React.FC<Props> = ({
 
             <button
               className={`btn btn-sm ${
-                strictReadOnlyMode || phase === 'InProgress' ? 'btn-primary' : 'btn-secondary'
+                strictReadOnlyMode || phase !== 'ChampSelect' ? 'btn-primary' : 'btn-secondary'
               }`}
               disabled={activeLines.length === 0}
               onClick={() => void handleSend('clipboard')}
-              title="零模拟按键、不碰游戏窗口句柄：一键写入剪贴板，在游戏内自行按 Enter → Ctrl+V 发送（防误触、零反作弊风险）"
+              title="写入系统剪贴板（精简模式自动合并为单行，避免换行截断；可直接贴至选人聊天框或 QQ/微信/KOOK 开黑群）"
             >
               <Copy size={13} />
-              一键复制到剪贴板（局内 Enter → Ctrl+V）
+              {phase === 'ChampSelect'
+                ? '复制单行文案（选人框 / 开黑群）'
+                : '复制文案（开黑群 / 语音房）'}
             </button>
+
+            {activeLines.length >= 2 && (
+              <button
+                className="btn btn-subtle btn-sm"
+                onClick={() => {
+                  void bridge
+                    .sendChatMessages({ lines: [activeLines[0]], mode: 'clipboard' })
+                    .then((res) => onShowToast(res.message || '已复制第 1 条'));
+                }}
+                title="仅复制第一行（如仅复制我方马匹）"
+              >
+                仅复制第1条
+              </button>
+            )}
 
             {customText !== null && (
               <button
@@ -565,9 +579,29 @@ export const HorseMatchupPanel: React.FC<Props> = ({
 
           <span className="mono" style={{ fontSize: 11, color: 'var(--text-muted)' }}>
             按 <strong>{chatSendHotkey}</strong>{' '}
-            {strictReadOnlyMode ? '静默复制到剪贴板' : '选人直发 / 局内静默复制'}（共 {activeLines.length} 行 · 零模拟按键）
+            {strictReadOnlyMode ? '静默复制剪贴板' : '选人直发 LCU / 局内复制'}（共 {activeLines.length} 行 · 零模拟按键）
           </span>
         </div>
+
+        {phase === 'InProgress' && (
+          <div
+            style={{
+              marginTop: 8,
+              padding: '7px 10px',
+              borderRadius: 7,
+              background: 'var(--bg-inset)',
+              border: '1px solid var(--border-subtle)',
+              fontSize: 11.5,
+              color: 'var(--text-secondary)',
+              lineHeight: 1.5,
+            }}
+          >
+            <strong>局内粘贴说明：</strong>《英雄联盟》对局进程原生限制外部剪贴板{' '}
+            <span className="mono">Ctrl+V</span> 粘贴（且本工具为防团战误触与反作弊已彻底移除模拟按键）。推荐在
+            <strong>选人阶段点「直发选人聊天室」</strong>直接发给队友；进入对局后可直接看
+            <strong>游戏旁悬浮窗</strong>，或点复制发到 QQ/微信/KOOK 开黑群。
+          </div>
+        )}
       </div>
     </div>
   );

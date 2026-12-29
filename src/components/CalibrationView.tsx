@@ -855,7 +855,7 @@ export const CalibrationView: React.FC<Props> = ({
                 <div className="settings-row-info">
                   <div className="settings-row-title">敌我战力播报（零模拟按键）</div>
                   <div className="settings-row-desc">
-                    默认 PageDown 远离技能区：选人直发 LCU / 局内静默复制剪贴板
+                    默认 PageDown 远离技能区：选人直发 LCU 聊天室；局内复制单行文案（开黑群/选人框可贴，LOL 局内客户端原生禁用外部 Ctrl+V，推荐直接看悬浮窗）
                   </div>
                 </div>
                 <HotkeyRecorder

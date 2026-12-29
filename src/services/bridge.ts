@@ -1,6 +1,6 @@
 import { defaultDatabase } from '../data/database';
 import { ensureCalibrationSlots4 } from '../engine/calibration';
-import { normalizeHorseRules } from '../engine/horseEngine';
+import { formatClipboardBroadcast, normalizeHorseRules } from '../engine/horseEngine';
 import {
   createDefaultSettings,
   createDemoLiveScout,
@@ -157,14 +157,19 @@ function createWebFallbackBridge(): HexPilotAPI {
       return createDemoPlayerLookup(defaultDatabase, params.query, Boolean(params.mayhemOnly));
     },
     async fetchLiveTenPlayerScout() {
-      return createDemoLiveScout(defaultDatabase);
+      const demo = createDemoLiveScout(defaultDatabase);
+      return {
+        ...demo,
+        sourcePhase: simPhase === 'ChampSelect' ? 'ChampSelect' : 'InProgress',
+      };
     },
     async sendChatMessages(req) {
       const cleanLines = (req.lines || []).map((l) => l.trim()).filter(Boolean).slice(0, 4);
       if (cleanLines.length === 0) {
         return { ok: false, channel: 'none', sentCount: 0, message: '播报内容为空', error: '播报内容为空' };
       }
-      const joined = cleanLines.join('\n');
+      const joined = formatClipboardBroadcast(cleanLines);
+      const isSingleLine = !joined.includes('\n');
       try {
         if (typeof navigator !== 'undefined' && navigator.clipboard?.writeText) {
           await navigator.clipboard.writeText(joined);
@@ -177,10 +182,10 @@ function createWebFallbackBridge(): HexPilotAPI {
           ok: true,
           channel: 'clipboard',
           sentCount: cleanLines.length,
-          message: `纯只读安全模式：已安全复制 ${cleanLines.length} 行到剪贴板（不发起 LCU 写请求）`,
+          message: `纯只读安全模式：已复制${isSingleLine ? '单行文案' : `${cleanLines.length} 行文案`}到剪贴板（不发起 LCU 写请求）`,
         };
       }
-      if (req.mode === 'champ-select') {
+      if (req.mode === 'champ-select' || (req.mode === 'auto' && simPhase === 'ChampSelect')) {
         return {
           ok: true,
           channel: 'lcu-champ-select',
@@ -192,7 +197,10 @@ function createWebFallbackBridge(): HexPilotAPI {
         ok: true,
         channel: 'clipboard',
         sentCount: cleanLines.length,
-        message: `已安全复制 ${cleanLines.length} 行播报到剪贴板，游戏内按 Enter → Ctrl+V 即可发送（零模拟按键）`,
+        message:
+          simPhase === 'InProgress'
+            ? `已复制${isSingleLine ? '单行文案' : `${cleanLines.length} 行文案`}到剪贴板（提示：LOL 局内原生禁用外部 Ctrl+V 粘贴，可贴至开黑群/语音，或直接看悬浮窗）`
+            : `已复制${isSingleLine ? '单行文案' : `${cleanLines.length} 行文案`}到剪贴板（选人聊天框/开黑群可直接粘贴）`,
       };
     },
     async setQuickChatDraft() {

@@ -1,4 +1,5 @@
 import { clipboard } from 'electron';
+import { formatClipboardBroadcast } from '../../src/engine/horseEngine';
 import type { ChatSendRequest, ChatSendResponse, GamePhase } from '../../src/types/game';
 import type { LcuService } from './lcuService';
 
@@ -7,8 +8,8 @@ const LCU_CHAT_COOLDOWN_MS = 5000;
 /**
  * Zero-injection, zero-SendInput chat broadcast service:
  * - In ChampSelect (when LCU is connected): uses Riot's official local LCU chat room API with rate pacing & cooldown.
- * - During InProgress / all other phases: writes cleanly to the OS clipboard so the user pastes manually (Enter -> Ctrl+V),
- *   avoiding any synthetic SendInput keystrokes into League of Legends.exe or teamfight focus interference.
+ * - Clipboard copy formats concise summaries as a single line (no `\n`) for ChampSelect/Lobby/group chats;
+ *   note that League of Legends' in-game executable (`League of Legends.exe`) natively blocks external Windows Ctrl+V paste.
  */
 export class ChatSendService {
   private lcu: LcuService;
@@ -17,6 +18,29 @@ export class ChatSendService {
 
   constructor(lcu: LcuService) {
     this.lcu = lcu;
+  }
+
+  private writeCleanClipboard(lines: string[]): { text: string; isSingleLine: boolean } {
+    const text = formatClipboardBroadcast(lines);
+    clipboard.writeText(text);
+    return { text, isSingleLine: !text.includes('\n') };
+  }
+
+  private buildClipboardMessage(
+    lineCount: number,
+    activePhase: GamePhase,
+    isSingleLine: boolean,
+    prefix?: string
+  ): string {
+    const head = prefix ? `${prefix}：` : '';
+    const fmt = isSingleLine ? '单行文案' : `${lineCount} 行文案`;
+    if (activePhase === 'InProgress') {
+      return `${head}已复制${fmt}到剪贴板（提示：LOL 局内客户端原生禁用外部 Ctrl+V 粘贴，可贴至开黑群/语音，或直接看悬浮窗）`;
+    }
+    if (activePhase === 'ChampSelect') {
+      return `${head}已复制${fmt}到剪贴板（选人聊天框可直接 Ctrl+V，或点击「直发选人聊天室」）`;
+    }
+    return `${head}已复制${fmt}到剪贴板（可粘贴至选人框 / 房间聊天 / 开黑群）`;
   }
 
   async sendMessages(
@@ -40,12 +64,17 @@ export class ChatSendService {
     }
 
     if (strictReadOnly) {
-      clipboard.writeText(cleanLines.join('\n'));
+      const { isSingleLine } = this.writeCleanClipboard(cleanLines);
       return {
         ok: true,
         channel: 'clipboard',
         sentCount: cleanLines.length,
-        message: `纯只读安全模式：已安全复制 ${cleanLines.length} 行到剪贴板（不发起任何 LCU 写请求）`,
+        message: this.buildClipboardMessage(
+          cleanLines.length,
+          activePhase,
+          isSingleLine,
+          '纯只读安全模式（不发起 LCU 写请求）'
+        ),
       };
     }
 
@@ -54,12 +83,12 @@ export class ChatSendService {
       (req.mode === 'auto' && activePhase === 'ChampSelect' && this.lcu.isConnected());
 
     if (!wantChampSelect) {
-      clipboard.writeText(cleanLines.join('\n'));
+      const { isSingleLine } = this.writeCleanClipboard(cleanLines);
       return {
         ok: true,
         channel: 'clipboard',
         sentCount: cleanLines.length,
-        message: `已安全复制 ${cleanLines.length} 行播报到剪贴板，游戏内按 Enter → Ctrl+V 发送（零模拟按键）`,
+        message: this.buildClipboardMessage(cleanLines.length, activePhase, isSingleLine),
       };
     }
 
@@ -109,12 +138,17 @@ export class ChatSendService {
       }
 
       // In 'auto' mode, cleanly fall back to zero-risk clipboard copy
-      clipboard.writeText(cleanLines.join('\n'));
+      const { isSingleLine } = this.writeCleanClipboard(cleanLines);
       return {
         ok: true,
         channel: 'clipboard',
         sentCount: cleanLines.length,
-        message: `当前不在选人聊天室，已安全复制 ${cleanLines.length} 行到剪贴板（按 Enter → Ctrl+V 发送）`,
+        message: this.buildClipboardMessage(
+          cleanLines.length,
+          activePhase,
+          isSingleLine,
+          '当前不在选人聊天室'
+        ),
       };
     } finally {
       this.sending = false;

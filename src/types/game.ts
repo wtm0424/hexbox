@@ -486,6 +486,7 @@ export interface LiveTenPlayerScoutResult {
   ok: boolean;
   error?: string;
   channel: 'sgp' | 'lcu' | 'demo';
+  sourcePhase?: GamePhase;
   allies: LiveScoutPlayer[];
   enemies: LiveScoutPlayer[];
   updatedAt: string;
@@ -540,7 +541,7 @@ export interface HexPilotAPI {
     count?: number;
     mayhemOnly?: boolean;
   }) => Promise<PlayerMatchLookupResult>;
-  fetchLiveTenPlayerScout: () => Promise<LiveTenPlayerScoutResult>;
+  fetchLiveTenPlayerScout: (opts?: { force?: boolean }) => Promise<LiveTenPlayerScoutResult>;
   sendChatMessages: (req: ChatSendRequest) => Promise<ChatSendResponse>;
   setQuickChatDraft: (payload: { lines: string[] }) => Promise<void>;
   toggleOverlay: (visible?: boolean) => Promise<boolean>;

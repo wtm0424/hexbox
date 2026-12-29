@@ -1,6 +1,7 @@
 import https from 'node:https';
 import type {
   DetailedMatch,
+  GamePhase,
   LiveScoutPlayer,
   LiveTenPlayerScoutResult,
   MatchParticipantDetail,
@@ -436,15 +437,56 @@ async function runWithConcurrency<T, R>(
   return results;
 }
 
+/**
+ * Determines which LCU endpoint should supply the live match roster so that stale previous-game
+ * `gameData.teamOne/teamTwo` in `/lol-gameflow/v1/session` is NEVER used during ChampSelect or Lobby.
+ */
+export function resolveScoutSourceMode(
+  activePhase?: GamePhase,
+  gameflowPhaseRaw?: string
+): 'champ-select' | 'in-progress' | 'none' {
+  const gfPhase = String(gameflowPhaseRaw || '').trim();
+
+  if (gfPhase === 'ChampSelect') {
+    return 'champ-select';
+  }
+  if (gfPhase === 'GameStart' || gfPhase === 'InProgress' || gfPhase === 'Reconnect') {
+    return 'in-progress';
+  }
+  if (
+    gfPhase === 'None' ||
+    gfPhase === 'Lobby' ||
+    gfPhase === 'Matchmaking' ||
+    gfPhase === 'ReadyCheck' ||
+    gfPhase === 'EndOfGame' ||
+    gfPhase === 'PreEndOfGame' ||
+    gfPhase === 'WaitingForStats'
+  ) {
+    return activePhase === 'ChampSelect' ? 'champ-select' : 'none';
+  }
+
+  // Fallback when /lol-gameflow/v1/session phase wasn't available
+  if (activePhase === 'ChampSelect') return 'champ-select';
+  if (activePhase === 'InProgress') return 'in-progress';
+  return 'champ-select';
+}
+
 export class MatchQueryService {
   private lcu: LcuService;
   private sgpToken: string | null = null;
   private sgpServer: SgpServerInfo | null = null;
   private scoutCache = new Map<string, { at: number; matches: DetailedMatch[]; channel: 'sgp' | 'lcu' }>();
-  private lastFullScout: { at: number; result: LiveTenPlayerScoutResult } | null = null;
+  private lastFullScout: { at: number; signature: string; result: LiveTenPlayerScoutResult } | null = null;
 
   constructor(lcu: LcuService) {
     this.lcu = lcu;
+  }
+
+  resetScoutCache(opts?: { clearPlayerHistory?: boolean }): void {
+    this.lastFullScout = null;
+    if (opts?.clearPlayerHistory) {
+      this.scoutCache.clear();
+    }
   }
 
   private async ensureSgpContext(forceRefreshToken = false): Promise<{
@@ -717,7 +759,10 @@ export class MatchQueryService {
     }
   }
 
-  async fetchLiveTenPlayerScout(): Promise<LiveTenPlayerScoutResult> {
+  async fetchLiveTenPlayerScout(options?: {
+    phase?: GamePhase;
+    force?: boolean;
+  }): Promise<LiveTenPlayerScoutResult> {
     if (!this.lcu.isConnected()) {
       this.lastFullScout = null;
       return {
@@ -730,32 +775,43 @@ export class MatchQueryService {
       };
     }
 
-    // 10-second cooldown cache prevents rapid-click SGP bursts / HTTP 429
-    if (
-      this.lastFullScout &&
-      this.lastFullScout.result.ok &&
-      this.lastFullScout.result.allies.length > 0 &&
-      Date.now() - this.lastFullScout.at < 10_000
-    ) {
-      return this.lastFullScout.result;
-    }
+    const force = Boolean(options?.force);
 
     try {
-      const me = await this.lcu.apiGet<{ puuid?: string }>('/lol-summoner/v1/current-summoner');
+      const [me, gf] = await Promise.all([
+        this.lcu.apiGet<{ puuid?: string }>('/lol-summoner/v1/current-summoner').catch(() => null),
+        this.lcu
+          .apiGet<{
+            phase?: string;
+            gameData?: {
+              gameId?: number;
+              teamOne?: Array<Record<string, unknown>>;
+              teamTwo?: Array<Record<string, unknown>>;
+            };
+          }>('/lol-gameflow/v1/session')
+          .catch(() => null),
+      ]);
+
       const myPuuid = String(me?.puuid || '');
+      const sourceMode = resolveScoutSourceMode(options?.phase, gf?.phase);
+
+      if (sourceMode === 'none') {
+        this.lastFullScout = null;
+        return {
+          ok: false,
+          error: '当前未在选人或对局中，进入海克斯大乱斗选人/载入后即可自动拉取敌我战绩。',
+          channel: 'lcu',
+          allies: [],
+          enemies: [],
+          updatedAt: new Date().toISOString(),
+        };
+      }
 
       type RosterItem = { puuid: string; riotId: string; championId: number; team: 'ally' | 'enemy' };
       const roster: RosterItem[] = [];
 
-      // Try active gameflow session first (has ALL 10 players: teamOne + teamTwo)
-      let foundFromSession = false;
-      try {
-        const gf = await this.lcu.apiGet<{
-          gameData?: {
-            teamOne?: Array<Record<string, unknown>>;
-            teamTwo?: Array<Record<string, unknown>>;
-          };
-        }>('/lol-gameflow/v1/session');
+      if (sourceMode === 'in-progress') {
+        // Active in-progress / loading screen: /lol-gameflow/v1/session holds the live 10 players
         const t1 = gf?.gameData?.teamOne || [];
         const t2 = gf?.gameData?.teamTwo || [];
         if (t1.length > 0 || t2.length > 0) {
@@ -787,23 +843,24 @@ export class MatchQueryService {
               team: 'enemy',
             });
           }
-          foundFromSession = roster.length > 0;
         }
-      } catch {
-        // Fallback to champ-select session below
-      }
-
-      if (!foundFromSession) {
-        const cs = await this.lcu.apiGet<{
-          myTeam?: Array<Record<string, unknown>>;
-          theirTeam?: Array<Record<string, unknown>>;
-        }>('/lol-champ-select/v1/session').catch(() => null);
+      } else {
+        // ChampSelect ONLY: NEVER read /lol-gameflow/v1/session teamOne/teamTwo,
+        // which retains the PREVIOUS match's 10 players until the new game enters loading!
+        const cs = await this.lcu
+          .apiGet<{
+            myTeam?: Array<Record<string, unknown>>;
+            theirTeam?: Array<Record<string, unknown>>;
+          }>('/lol-champ-select/v1/session')
+          .catch(() => null);
         for (const p of cs?.myTeam || []) {
           const puuid = String(p.puuid || '');
           if (!puuid) continue;
+          const gName = String(p.gameName || p.summonerName || '').trim();
+          const tag = String(p.tagLine || '').trim();
           roster.push({
             puuid,
-            riotId: String(p.gameName || p.summonerName || `队友 ${puuid.slice(0, 5)}`),
+            riotId: gName ? (tag ? `${gName}#${tag}` : gName) : `队友 ${puuid.slice(0, 5)}`,
             championId: Number(p.championId || p.championPickIntent || 0),
             team: 'ally',
           });
@@ -811,9 +868,11 @@ export class MatchQueryService {
         for (const p of cs?.theirTeam || []) {
           const puuid = String(p.puuid || '');
           if (!puuid) continue;
+          const gName = String(p.gameName || p.summonerName || '').trim();
+          const tag = String(p.tagLine || '').trim();
           roster.push({
             puuid,
-            riotId: String(p.gameName || p.summonerName || `对手 ${puuid.slice(0, 5)}`),
+            riotId: gName ? (tag ? `${gName}#${tag}` : gName) : `对手 ${puuid.slice(0, 5)}`,
             championId: Number(p.championId || p.championPickIntent || 0),
             team: 'enemy',
           });
@@ -821,6 +880,7 @@ export class MatchQueryService {
       }
 
       if (roster.length === 0) {
+        this.lastFullScout = null;
         return {
           ok: false,
           error: '当前未在选人或对局中，进入海克斯大乱斗选人/载入后即可一键查敌我 10 人战绩。',
@@ -831,13 +891,33 @@ export class MatchQueryService {
         };
       }
 
+      // Key the 10s anti-burst cache by live phase + exact roster signature (PUUIDs & champion IDs)
+      // so a new lobby, dodge, or bench champion swap NEVER serves stale data from a prior match.
+      const rosterSignature =
+        `${sourceMode}|` +
+        roster
+          .map((m) => `${m.team}:${m.puuid}:${m.championId}`)
+          .sort()
+          .join(',');
+
+      if (
+        !force &&
+        this.lastFullScout &&
+        this.lastFullScout.signature === rosterSignature &&
+        this.lastFullScout.result.ok &&
+        this.lastFullScout.result.allies.length > 0 &&
+        Date.now() - this.lastFullScout.at < 10_000
+      ) {
+        return this.lastFullScout.result;
+      }
+
       let usedChannel: 'sgp' | 'lcu' = 'lcu';
       const now = Date.now();
 
       const scouted = await runWithConcurrency(roster, 3, async (member): Promise<LiveScoutPlayer> => {
         let matches: DetailedMatch[] = [];
         const cached = this.scoutCache.get(member.puuid);
-        if (cached && now - cached.at < 120000) {
+        if (!force && cached && now - cached.at < 120000) {
           matches = cached.matches;
           if (cached.channel === 'sgp') usedChannel = 'sgp';
         } else {
@@ -851,10 +931,29 @@ export class MatchQueryService {
           }
         }
 
-        // Resolve proper Riot ID if session only had legacy name
+        // Resolve proper Riot ID if session only had legacy/placeholder name
         let riotId = member.riotId;
         if (!riotId.includes('#') && matches[0]?.me?.riotId?.includes('#')) {
           riotId = matches[0].me.riotId;
+        }
+        if (
+          !riotId.includes('#') &&
+          (riotId.startsWith('队友 ') || riotId.startsWith('对手 ') || riotId === '友方召唤师' || riotId === '敌方召唤师')
+        ) {
+          try {
+            const sum = await this.lcu.apiGet<{
+              gameName?: string;
+              tagLine?: string;
+              displayName?: string;
+            }>(`/lol-summoner/v2/summoners/puuid/${encodeURIComponent(member.puuid)}`);
+            if (sum?.gameName) {
+              riotId = sum.tagLine ? `${sum.gameName}#${sum.tagLine}` : sum.gameName;
+            } else if (sum?.displayName) {
+              riotId = sum.displayName;
+            }
+          } catch {
+            // keep placeholder if summoner lookup unavailable
+          }
         }
 
         const stats = summarizePlayerMatches(matches);
@@ -888,11 +987,12 @@ export class MatchQueryService {
       const result: LiveTenPlayerScoutResult = {
         ok: true,
         channel: usedChannel,
+        sourcePhase: sourceMode === 'champ-select' ? 'ChampSelect' : 'InProgress',
         allies: scouted.filter((p) => p.team === 'ally'),
         enemies: scouted.filter((p) => p.team === 'enemy'),
         updatedAt: new Date().toISOString(),
       };
-      this.lastFullScout = { at: Date.now(), result };
+      this.lastFullScout = { at: Date.now(), signature: rosterSignature, result };
       return result;
     } catch (err) {
       return {

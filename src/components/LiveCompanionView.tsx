@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
   Camera,
@@ -13,6 +13,7 @@ import type { GameDatabase } from '../data/database';
 import { evaluateAugmentChoices } from '../engine/augmentEngine';
 import { recommendBuild } from '../engine/buildEngine';
 import { evaluateChampSelect } from '../engine/champSelectEngine';
+import { buildChampSelectRosterKey } from '../engine/horseEngine';
 import { analyzePostMatch } from '../engine/postMatchEngine';
 import type {
   Augment,
@@ -65,26 +66,54 @@ export const LiveCompanionView: React.FC<Props> = ({
   const [slotSearch, setSlotSearch] = useState('');
   const [liveScout, setLiveScout] = useState<LiveTenPlayerScoutResult | null>(null);
   const [scoutLoading, setScoutLoading] = useState(false);
+  const scoutReqIdRef = useRef(0);
 
   const { connection, champSelect, liveMatch, lastPostMatch, settings } = state;
 
-  const refreshLiveScout = useCallback(async () => {
-    setScoutLoading(true);
-    try {
-      const res = await bridge.fetchLiveTenPlayerScout();
-      setLiveScout(res);
-    } catch {
-      // keep previous scout
-    } finally {
-      setScoutLoading(false);
-    }
-  }, [bridge]);
+  const champSelectRosterKey = useMemo(
+    () => buildChampSelectRosterKey(champSelect?.teammates),
+    [champSelect?.teammates]
+  );
+
+  const refreshLiveScout = useCallback(
+    async (force = false) => {
+      const reqId = ++scoutReqIdRef.current;
+      setScoutLoading(true);
+      try {
+        const res = await bridge.fetchLiveTenPlayerScout({ force });
+        if (scoutReqIdRef.current === reqId) {
+          setLiveScout(res);
+        }
+      } catch {
+        if (scoutReqIdRef.current === reqId) {
+          setLiveScout(null);
+        }
+      } finally {
+        if (scoutReqIdRef.current === reqId) {
+          setScoutLoading(false);
+        }
+      }
+    },
+    [bridge]
+  );
 
   useEffect(() => {
+    // Immediately drop previous-match / previous-lobby scout whenever phase or ChampSelect roster changes
+    scoutReqIdRef.current++;
+    setLiveScout(null);
+    setScoutLoading(false);
+
     if (connection.phase === 'ChampSelect' || connection.phase === 'InProgress') {
-      void refreshLiveScout();
+      void refreshLiveScout(false);
     }
-  }, [connection.phase, connection.simulatorActive, connection.lcuConnected, refreshLiveScout]);
+  }, [
+    connection.phase,
+    connection.simulatorActive,
+    connection.lcuConnected,
+    connection.liveClientConnected,
+    champSelectRosterKey,
+    refreshLiveScout,
+  ]);
 
   const myChampion: Champion | null = useMemo(() => {
     const id =
@@ -530,7 +559,7 @@ export const LiveCompanionView: React.FC<Props> = ({
             champSelectTeammates={champSelect.teammates}
             liveScout={liveScout}
             scoutLoading={scoutLoading}
-            onRefreshScout={() => void refreshLiveScout()}
+            onRefreshScout={() => void refreshLiveScout(true)}
             db={db}
             bridge={bridge}
             onShowToast={onShowToast}
@@ -1021,7 +1050,7 @@ export const LiveCompanionView: React.FC<Props> = ({
             lcuConnected={connection.lcuConnected}
             liveScout={liveScout}
             scoutLoading={scoutLoading}
-            onRefreshScout={() => void refreshLiveScout()}
+            onRefreshScout={() => void refreshLiveScout(true)}
             db={db}
             bridge={bridge}
             onShowToast={onShowToast}
