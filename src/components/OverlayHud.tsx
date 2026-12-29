@@ -1,10 +1,21 @@
-import React, { useMemo, useState } from 'react';
-import { Camera, Check, EyeOff, Lock, RefreshCw, Search, Unlock } from 'lucide-react';
+import React, { useEffect, useMemo, useState } from 'react';
+import { Camera, Check, EyeOff, Lock, RefreshCw, Search, Send, Unlock } from 'lucide-react';
 import type { GameDatabase } from '../data/database';
 import { evaluateAugmentChoices, rankAllAugmentsForChampion } from '../engine/augmentEngine';
 import { recommendBuild } from '../engine/buildEngine';
 import { evaluateChampSelect } from '../engine/champSelectEngine';
-import type { Augment, Champion, HexPilotAPI, HexPilotStateSnapshot } from '../types/game';
+import {
+  buildHorseChatLines,
+  evaluateHorseMatchup,
+  teammateProfilesToScoutPlayers,
+} from '../engine/horseEngine';
+import type {
+  Augment,
+  Champion,
+  HexPilotAPI,
+  HexPilotStateSnapshot,
+  LiveTenPlayerScoutResult,
+} from '../types/game';
 import { RarityBadge, SafeIcon, TierBadge } from './Badges';
 
 interface Props {
@@ -25,6 +36,22 @@ export const OverlayHud: React.FC<Props> = ({
   const [localMsg, setLocalMsg] = useState<string | null>(null);
   const [manualOpen, setManualOpen] = useState(false);
   const [manualQuery, setManualQuery] = useState('');
+  const [liveScout, setLiveScout] = useState<LiveTenPlayerScoutResult | null>(null);
+  const [sendingChat, setSendingChat] = useState(false);
+
+  useEffect(() => {
+    if (connection.phase !== 'ChampSelect' && connection.phase !== 'InProgress') return;
+    let active = true;
+    void bridge
+      .fetchLiveTenPlayerScout()
+      .then((res) => {
+        if (active) setLiveScout(res);
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, [bridge, connection.phase, connection.simulatorActive, connection.lcuConnected]);
 
   const myChampion = useMemo(() => {
     const id =
@@ -83,6 +110,41 @@ export const OverlayHud: React.FC<Props> = ({
     if (!myChampion) return [];
     return rankAllAugmentsForChampion(myChampion, db).slice(0, 4);
   }, [myChampion, db]);
+
+  const horseReport = useMemo(() => {
+    const allies =
+      liveScout?.ok && liveScout.allies.length > 0
+        ? liveScout.allies
+        : champSelect?.teammates
+          ? teammateProfilesToScoutPlayers(champSelect.teammates, 'ally')
+          : [];
+    const enemies = liveScout?.ok ? liveScout.enemies : [];
+    return evaluateHorseMatchup({ allies, enemies, db });
+  }, [liveScout, champSelect?.teammates, db]);
+
+  const handleQuickSendHorseChat = async () => {
+    const lines = buildHorseChatLines(horseReport, {
+      scope: 'both',
+      detail: 'summary',
+      anonymous: false,
+    });
+    if (lines.length === 0) {
+      setLocalMsg('暂无可播报的马匹战力数据');
+      return;
+    }
+    setSendingChat(true);
+    try {
+      const res = await bridge.sendChatMessages({
+        lines,
+        mode: 'auto',
+        allChat: false,
+        delayMs: 0,
+      });
+      setLocalMsg(res.message || res.error || '已发送');
+    } finally {
+      setSendingChat(false);
+    }
+  };
 
   const manualCandidates = useMemo(() => {
     const q = manualQuery.trim().toLowerCase();
@@ -319,6 +381,65 @@ export const OverlayHud: React.FC<Props> = ({
                     <SafeIcon key={item.id} src={item.iconUrl} alt={item.name} className="item-icon sm" />
                   ))}
                 </div>
+              </div>
+            )}
+
+            {(horseReport.allies.knownCount > 0 || horseReport.enemies.knownCount > 0) && (
+              <div className="overlay-card">
+                <div className="row" style={{ justifyContent: 'space-between', gap: 6 }}>
+                  <span style={{ fontSize: 11.5, fontWeight: 700, color: 'var(--gold-bright)' }}>
+                    敌我上/下等马速览
+                  </span>
+                  <button
+                    className="btn btn-secondary btn-sm"
+                    style={{ padding: '2px 7px', fontSize: 10.5 }}
+                    disabled={sendingChat}
+                    onClick={() => void handleQuickSendHorseChat()}
+                  >
+                    <Send size={11} />
+                    {sendingChat ? '发送中' : `发聊天 (${settings.chatSendHotkey || 'Alt+G'})`}
+                  </button>
+                </div>
+                {horseReport.allies.topHorse && (
+                  <div className="row" style={{ justifyContent: 'space-between', fontSize: 11 }}>
+                    <span style={{ color: 'var(--emerald)', fontWeight: 700 }}>
+                      ★ 我方上：{horseReport.allies.topHorse.championName}({horseReport.allies.topHorse.shortName})
+                    </span>
+                    <span className="mono" style={{ color: 'var(--text-secondary)' }}>
+                      {horseReport.allies.topHorse.recentWinRate}%
+                    </span>
+                  </div>
+                )}
+                {horseReport.allies.bottomHorse && (
+                  <div className="row" style={{ justifyContent: 'space-between', fontSize: 11 }}>
+                    <span style={{ color: 'var(--coral)', fontWeight: 700 }}>
+                      ▼ 我方下：{horseReport.allies.bottomHorse.championName}({horseReport.allies.bottomHorse.shortName})
+                    </span>
+                    <span className="mono" style={{ color: 'var(--text-secondary)' }}>
+                      {horseReport.allies.bottomHorse.recentWinRate}%
+                    </span>
+                  </div>
+                )}
+                {horseReport.enemies.topHorse && (
+                  <div className="row" style={{ justifyContent: 'space-between', fontSize: 11 }}>
+                    <span style={{ color: 'var(--amber)', fontWeight: 700 }}>
+                      ★ 敌方上：{horseReport.enemies.topHorse.championName}({horseReport.enemies.topHorse.shortName})
+                    </span>
+                    <span className="mono" style={{ color: 'var(--text-secondary)' }}>
+                      {horseReport.enemies.topHorse.recentWinRate}%
+                    </span>
+                  </div>
+                )}
+                {horseReport.enemies.bottomHorse && (
+                  <div className="row" style={{ justifyContent: 'space-between', fontSize: 11 }}>
+                    <span style={{ color: 'var(--teal)', fontWeight: 700 }}>
+                      ▼ 敌方下：{horseReport.enemies.bottomHorse.championName}({horseReport.enemies.bottomHorse.shortName})
+                    </span>
+                    <span className="mono" style={{ color: 'var(--text-secondary)' }}>
+                      {horseReport.enemies.bottomHorse.recentWinRate}%
+                    </span>
+                  </div>
+                )}
               </div>
             )}
           </>
@@ -571,6 +692,65 @@ export const OverlayHud: React.FC<Props> = ({
                 <div style={{ fontSize: 11, color: 'var(--text-secondary)', lineHeight: 1.4 }}>
                   {build.buildSummary}
                 </div>
+              </div>
+            )}
+
+            {(horseReport.allies.knownCount > 0 || horseReport.enemies.knownCount > 0) && (
+              <div className="overlay-card">
+                <div className="row" style={{ justifyContent: 'space-between', gap: 6 }}>
+                  <span style={{ fontSize: 11.5, fontWeight: 700, color: 'var(--gold-bright)' }}>
+                    本局上/下等马速览
+                  </span>
+                  <button
+                    className="btn btn-secondary btn-sm"
+                    style={{ padding: '2px 7px', fontSize: 10.5 }}
+                    disabled={sendingChat}
+                    onClick={() => void handleQuickSendHorseChat()}
+                  >
+                    <Send size={11} />
+                    {sendingChat ? '发送中' : `发聊天 (${settings.chatSendHotkey || 'Alt+G'})`}
+                  </button>
+                </div>
+                {horseReport.allies.topHorse && (
+                  <div className="row" style={{ justifyContent: 'space-between', fontSize: 11 }}>
+                    <span style={{ color: 'var(--emerald)', fontWeight: 700 }}>
+                      ★ 我方上：{horseReport.allies.topHorse.championName}({horseReport.allies.topHorse.shortName})
+                    </span>
+                    <span className="mono" style={{ color: 'var(--text-secondary)' }}>
+                      {horseReport.allies.topHorse.recentWinRate}%
+                    </span>
+                  </div>
+                )}
+                {horseReport.allies.bottomHorse && (
+                  <div className="row" style={{ justifyContent: 'space-between', fontSize: 11 }}>
+                    <span style={{ color: 'var(--coral)', fontWeight: 700 }}>
+                      ▼ 我方下：{horseReport.allies.bottomHorse.championName}({horseReport.allies.bottomHorse.shortName})
+                    </span>
+                    <span className="mono" style={{ color: 'var(--text-secondary)' }}>
+                      {horseReport.allies.bottomHorse.recentWinRate}%
+                    </span>
+                  </div>
+                )}
+                {horseReport.enemies.topHorse && (
+                  <div className="row" style={{ justifyContent: 'space-between', fontSize: 11 }}>
+                    <span style={{ color: 'var(--amber)', fontWeight: 700 }}>
+                      ★ 敌方上：{horseReport.enemies.topHorse.championName}({horseReport.enemies.topHorse.shortName})
+                    </span>
+                    <span className="mono" style={{ color: 'var(--text-secondary)' }}>
+                      {horseReport.enemies.topHorse.recentWinRate}%
+                    </span>
+                  </div>
+                )}
+                {horseReport.enemies.bottomHorse && (
+                  <div className="row" style={{ justifyContent: 'space-between', fontSize: 11 }}>
+                    <span style={{ color: 'var(--teal)', fontWeight: 700 }}>
+                      ▼ 敌方下：{horseReport.enemies.bottomHorse.championName}({horseReport.enemies.bottomHorse.shortName})
+                    </span>
+                    <span className="mono" style={{ color: 'var(--text-secondary)' }}>
+                      {horseReport.enemies.bottomHorse.recentWinRate}%
+                    </span>
+                  </div>
+                )}
               </div>
             )}
           </>

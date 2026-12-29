@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   AlertTriangle,
   Camera,
@@ -7,7 +7,6 @@ import {
   Shield,
   Sparkles,
   Swords,
-  Users,
   X,
 } from 'lucide-react';
 import type { GameDatabase } from '../data/database';
@@ -21,8 +20,10 @@ import type {
   GamePhase,
   HexPilotAPI,
   HexPilotStateSnapshot,
+  LiveTenPlayerScoutResult,
 } from '../types/game';
 import { RarityBadge, SafeIcon, TierBadge } from './Badges';
+import { HorseMatchupPanel } from './HorseMatchupPanel';
 
 interface Props {
   state: HexPilotStateSnapshot;
@@ -62,8 +63,28 @@ export const LiveCompanionView: React.FC<Props> = ({
   const [scanning, setScanning] = useState(false);
   const [slotPickerIndex, setSlotPickerIndex] = useState<number | null>(null);
   const [slotSearch, setSlotSearch] = useState('');
+  const [liveScout, setLiveScout] = useState<LiveTenPlayerScoutResult | null>(null);
+  const [scoutLoading, setScoutLoading] = useState(false);
 
   const { connection, champSelect, liveMatch, lastPostMatch, settings } = state;
+
+  const refreshLiveScout = useCallback(async () => {
+    setScoutLoading(true);
+    try {
+      const res = await bridge.fetchLiveTenPlayerScout();
+      setLiveScout(res);
+    } catch {
+      // keep previous scout
+    } finally {
+      setScoutLoading(false);
+    }
+  }, [bridge]);
+
+  useEffect(() => {
+    if (connection.phase === 'ChampSelect' || connection.phase === 'InProgress') {
+      void refreshLiveScout();
+    }
+  }, [connection.phase, connection.simulatorActive, connection.lcuConnected, refreshLiveScout]);
 
   const myChampion: Champion | null = useMemo(() => {
     const id =
@@ -252,8 +273,8 @@ export const LiveCompanionView: React.FC<Props> = ({
 
       {/* ===== Phase 1: Champ Select ===== */}
       {connection.phase === 'ChampSelect' && champSelect && champSelectAdvice && (
-        <div className="grid-main-aside">
-          <div className="stack">
+        <div className="stack">
+          <div className="grid-main-aside">
             {/* My Champion & Summoner Spells */}
             <div className="panel">
               <div className="panel-header">
@@ -410,7 +431,7 @@ export const LiveCompanionView: React.FC<Props> = ({
             <div className="panel">
               <div className="panel-header">
                 <div className="panel-title">备战席换人推荐</div>
-                <span className="panel-subtitle">结合国服海斗胜率与 5 人阵容短板实时评估</span>
+                <span className="panel-subtitle">国服海斗胜率 + 阵容短板</span>
               </div>
 
               <div className="stack" style={{ gap: 8 }}>
@@ -453,81 +474,22 @@ export const LiveCompanionView: React.FC<Props> = ({
             </div>
           </div>
 
-          {/* Teammates Recent Performance */}
-          <div className="panel">
-            <div className="panel-header">
-              <div className="panel-title">
-                <Users size={16} color="var(--teal)" />
-                队友近期表现
-              </div>
-              {onOpenLiveScout ? (
-                <button
-                  className="btn btn-subtle btn-sm"
-                  style={{ padding: '3px 8px', fontSize: 11.5 }}
-                  onClick={onOpenLiveScout}
-                >
-                  查本局 10 人
-                </button>
-              ) : (
-                <span className="panel-subtitle">读取自国服 SGP / LCU</span>
-              )}
-            </div>
-
-            <div className="stack" style={{ gap: 10 }}>
-              {champSelect.teammates.map((tm) => {
-                const c = db.championByKey.get(tm.championId);
-                return (
-                  <div key={tm.puuid} className="list-row" style={{ alignItems: 'flex-start' }}>
-                    <SafeIcon
-                      src={c?.iconUrl}
-                      alt={c?.name || '英雄'}
-                      className="champ-avatar sm"
-                    />
-                    <div style={{ flex: 1, minWidth: 0 }}>
-                      <div className="row-wrap" style={{ justifyContent: 'space-between', gap: 6 }}>
-                        {onLookupPlayer ? (
-                          <button
-                            style={{
-                              fontSize: 13,
-                              fontWeight: 700,
-                              color: 'var(--text-primary)',
-                              textAlign: 'left',
-                            }}
-                            title="点击查询该队友完整战绩"
-                            onClick={() => onLookupPlayer(tm.puuid, tm.summonerName)}
-                          >
-                            {tm.summonerName}
-                          </button>
-                        ) : (
-                          <span style={{ fontSize: 13, fontWeight: 700 }}>{tm.summonerName}</span>
-                        )}
-                        <span
-                          className={`tag-chip ${
-                            tm.streak >= 3 ? 'good' : tm.streak <= -3 ? 'warn' : ''
-                          }`}
-                        >
-                          {tm.badge}
-                        </span>
-                      </div>
-                      <div
-                        className="row-wrap mono"
-                        style={{ fontSize: 11.5, color: 'var(--text-secondary)', marginTop: 4 }}
-                      >
-                        <span>近 {tm.recentGames} 场</span>
-                        <span style={{ color: tm.recentWinRate >= 55 ? 'var(--emerald)' : 'var(--text-primary)' }}>
-                          胜率 {tm.recentWinRate}%
-                        </span>
-                        <span>KDA {tm.avgKda}</span>
-                      </div>
-                      <div style={{ fontSize: 11.5, color: 'var(--text-muted)', marginTop: 3 }}>
-                        {tm.note}
-                      </div>
-                    </div>
-                  </div>
-                );
-              })}
-            </div>
-          </div>
+          {/* Full-width Ally vs Enemy Top/Bottom Horse Board + Chat Broadcast */}
+          <HorseMatchupPanel
+            phase={connection.phase}
+            chatSendHotkey={settings.chatSendHotkey || 'Alt+G'}
+            simulatorActive={connection.simulatorActive}
+            lcuConnected={connection.lcuConnected}
+            champSelectTeammates={champSelect.teammates}
+            liveScout={liveScout}
+            scoutLoading={scoutLoading}
+            onRefreshScout={() => void refreshLiveScout()}
+            db={db}
+            bridge={bridge}
+            onShowToast={onShowToast}
+            onLookupPlayer={onLookupPlayer}
+            onOpenLiveScout={onOpenLiveScout}
+          />
         </div>
       )}
 
@@ -993,6 +955,22 @@ export const LiveCompanionView: React.FC<Props> = ({
               </div>
             </div>
           )}
+
+          {/* In-Game Ally vs Enemy Top/Bottom Horse Board + Game Chat Sender */}
+          <HorseMatchupPanel
+            phase={connection.phase}
+            chatSendHotkey={settings.chatSendHotkey || 'Alt+G'}
+            simulatorActive={connection.simulatorActive}
+            lcuConnected={connection.lcuConnected}
+            liveScout={liveScout}
+            scoutLoading={scoutLoading}
+            onRefreshScout={() => void refreshLiveScout()}
+            db={db}
+            bridge={bridge}
+            onShowToast={onShowToast}
+            onLookupPlayer={onLookupPlayer}
+            onOpenLiveScout={onOpenLiveScout}
+          />
         </div>
       )}
 

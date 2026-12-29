@@ -17,6 +17,7 @@ export function createDefaultSettings(): AppSettings {
     scanHotkey: 'Alt+F',
     toggleOverlayHotkey: 'Alt+H',
     toggleClickThroughHotkey: 'Alt+L',
+    chatSendHotkey: 'Alt+G',
     overlayVisible: true,
     overlayClickThrough: false,
     overlayOpacity: 0.92,

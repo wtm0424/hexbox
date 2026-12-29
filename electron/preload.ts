@@ -22,6 +22,8 @@ const api: HexPilotAPI = {
   retryLcuConnect: () => ipcRenderer.invoke('hexpilot:retry-lcu'),
   lookupPlayerHistory: (params) => ipcRenderer.invoke('hexpilot:lookup-player-history', params),
   fetchLiveTenPlayerScout: () => ipcRenderer.invoke('hexpilot:fetch-live-scout'),
+  sendChatMessages: (req) => ipcRenderer.invoke('hexpilot:send-chat-messages', req),
+  setQuickChatDraft: (payload) => ipcRenderer.invoke('hexpilot:set-quick-chat-draft', payload),
   toggleOverlay: (visible?: boolean) => ipcRenderer.invoke('hexpilot:toggle-overlay', visible),
   setOverlayClickThrough: (enabled: boolean) =>
     ipcRenderer.invoke('hexpilot:set-click-through', enabled),

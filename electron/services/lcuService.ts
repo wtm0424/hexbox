@@ -448,25 +448,35 @@ export class LcuService {
     }
   }
 
-  private request<T = unknown>(endpoint: string): Promise<T> {
+  private request<T = unknown>(
+    endpoint: string,
+    method: 'GET' | 'POST' = 'GET',
+    payload?: unknown
+  ): Promise<T> {
     return new Promise((resolve, reject) => {
       if (!this.creds) {
         reject(new Error('LCU not connected'));
         return;
       }
       const auth = Buffer.from(`riot:${this.creds.password}`).toString('base64');
+      const bodyStr = payload !== undefined ? JSON.stringify(payload) : undefined;
+      const headers: Record<string, string | number> = {
+        Authorization: `Basic ${auth}`,
+        Accept: 'application/json',
+      };
+      if (bodyStr !== undefined) {
+        headers['Content-Type'] = 'application/json; charset=utf-8';
+        headers['Content-Length'] = Buffer.byteLength(bodyStr, 'utf8');
+      }
       const req = https.request(
         {
           hostname: '127.0.0.1',
           port: this.creds.port,
           path: endpoint,
-          method: 'GET',
+          method,
           rejectUnauthorized: false, // Self-signed Riot localhost LCU cert
-          headers: {
-            Authorization: `Basic ${auth}`,
-            Accept: 'application/json',
-          },
-          timeout: 3000,
+          headers,
+          timeout: 4000,
         },
         (res) => {
           let body = '';
@@ -477,6 +487,10 @@ export class LcuService {
           res.on('end', () => {
             if (!res.statusCode || res.statusCode >= 400) {
               reject(new Error(`LCU HTTP ${res.statusCode}`));
+              return;
+            }
+            if (!body) {
+              resolve(undefined as T);
               return;
             }
             try {
@@ -491,8 +505,78 @@ export class LcuService {
       req.on('timeout', () => {
         req.destroy(new Error('LCU timeout'));
       });
+      if (bodyStr !== undefined) {
+        req.write(bodyStr, 'utf8');
+      }
       req.end();
     });
+  }
+
+  async apiPost<T = unknown>(endpoint: string, payload: unknown): Promise<T> {
+    return this.request<T>(endpoint, 'POST', payload);
+  }
+
+  /**
+   * Sends lines directly into the active League Client ChampSelect (or Lobby/Custom) chat room
+   * via the official local LCU `/lol-chat/v1/conversations` API. Zero injection or keystroke hacking.
+   */
+  async sendChampSelectChat(lines: string[]): Promise<{
+    ok: boolean;
+    sentCount: number;
+    conversationType?: string;
+    error?: string;
+  }> {
+    if (!this.isConnected()) {
+      return { ok: false, sentCount: 0, error: '尚未连接到国服客户端（LCU），无法直发选人聊天室' };
+    }
+    const cleanLines = lines
+      .map((l) => l.trim())
+      .filter(Boolean)
+      .slice(0, 8);
+    if (cleanLines.length === 0) {
+      return { ok: false, sentCount: 0, error: '发送内容为空' };
+    }
+
+    try {
+      const conversations = await this.request<Array<{ id?: string; type?: string }>>(
+        '/lol-chat/v1/conversations'
+      );
+      const list = Array.isArray(conversations) ? conversations : [];
+      const target =
+        list.find((c) => c.type === 'championSelect' && c.id) ||
+        list.find((c) => c.type === 'customGame' && c.id) ||
+        list.find((c) => c.type === 'lobby' && c.id);
+
+      if (!target?.id) {
+        return {
+          ok: false,
+          sentCount: 0,
+          error: '未找到活跃的选人/房间聊天室（进入选人阶段后即可直发，对局内请使用「游戏内聊天框输入」）',
+        };
+      }
+
+      let sent = 0;
+      for (let i = 0; i < cleanLines.length; i++) {
+        await this.apiPost(
+          `/lol-chat/v1/conversations/${encodeURIComponent(target.id)}/messages`,
+          {
+            body: cleanLines[i],
+            type: 'chat',
+          }
+        );
+        sent++;
+        if (i < cleanLines.length - 1) {
+          await new Promise((r) => setTimeout(r, 380));
+        }
+      }
+      return { ok: true, sentCount: sent, conversationType: target.type };
+    } catch (err) {
+      return {
+        ok: false,
+        sentCount: 0,
+        error: err instanceof Error ? `选人聊天室发送失败：${err.message}` : '选人聊天室发送失败',
+      };
+    }
   }
 
   private connectWebSocket(): void {

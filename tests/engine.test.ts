@@ -4,6 +4,11 @@ import { evaluateAugmentChoices, rankAllAugmentsForChampion } from '../src/engin
 import { recommendBuild } from '../src/engine/buildEngine';
 import { computePresetCalibration, normalizedToPixels } from '../src/engine/calibration';
 import { evaluateChampSelect } from '../src/engine/champSelectEngine';
+import {
+  buildHorseChatLines,
+  computeHorseScore,
+  evaluateHorseMatchup,
+} from '../src/engine/horseEngine';
 import { matchAugmentFromOcrText } from '../src/engine/ocrMatcher';
 import { analyzePostMatch, aggregateHistoryStats } from '../src/engine/postMatchEngine';
 import {
@@ -11,6 +16,7 @@ import {
   computeMatchMetrics,
 } from '../src/engine/matchAnalytics';
 import {
+  createDemoLiveScout,
   createDemoPlayerLookup,
   createSeedHistory,
   createSimulatorChampSelect,
@@ -460,16 +466,85 @@ describe('China ARAM Mayhem Global Win-Rate Stats Integration (aramhex-data)', (
   });
 });
 
-describe('Windows PowerShell 5.1 WinRT OCR Script Safety', () => {
-  it('contains only pure 7-bit ASCII characters so GBK/CP936 Windows PowerShell never misparses strings', async () => {
+describe('Ally & Enemy Top/Bottom Horse Rating & Chat Broadcast Engine', () => {
+  it('ranks allies and enemies into top/bottom horses and formats clean chat lines', () => {
+    const strong = computeHorseScore({
+      recentGames: 12,
+      recentWinRate: 75,
+      mayhemGames: 10,
+      mayhemWinRate: 80,
+      avgKda: '5.1',
+      streak: 4,
+    });
+    expect(strong.tier).toBe('top');
+    expect(strong.label).toBe('上等马');
+    expect(strong.score).toBeGreaterThanOrEqual(76);
+
+    const weak = computeHorseScore({
+      recentGames: 10,
+      recentWinRate: 30,
+      mayhemGames: 8,
+      mayhemWinRate: 25,
+      avgKda: '1.6',
+      streak: -4,
+    });
+    expect(weak.tier).toBe('bottom');
+    expect(weak.label).toBe('下等马');
+    expect(weak.score).toBeLessThan(34);
+
+    const hidden = computeHorseScore({
+      recentGames: 0,
+      recentWinRate: 50,
+      avgKda: '-',
+      streak: 0,
+    });
+    expect(hidden.tier).toBe('unknown');
+    expect(hidden.label).toBe('隐身马');
+
+    const demoScout = createDemoLiveScout(defaultDatabase);
+    const report = evaluateHorseMatchup({
+      allies: demoScout.allies,
+      enemies: demoScout.enemies,
+      db: defaultDatabase,
+    });
+    expect(report.allies.topHorse?.championName).toBe('金克丝');
+    expect(report.allies.bottomHorse?.championName).toBe('布兰德');
+    expect(report.enemies.topHorse?.championName).toBe('索拉卡');
+    expect(report.enemies.bottomHorse?.championName).toBe('劫');
+
+    const summaryLines = buildHorseChatLines(report, {
+      scope: 'both',
+      detail: 'summary',
+      anonymous: false,
+    });
+    expect(summaryLines.length).toBe(2);
+    expect(summaryLines[0]).toContain('[我方]');
+    expect(summaryLines[0]).toContain('上等马:金克丝');
+    expect(summaryLines[0]).toContain('下等马:布兰德');
+    expect(summaryLines[1]).toContain('[敌方]');
+    expect(summaryLines[1]).toContain('上等马:索拉卡');
+    expect(summaryLines[1]).toContain('下等马:劫');
+
+    const anonLines = buildHorseChatLines(report, {
+      scope: 'allies',
+      detail: 'summary',
+      anonymous: true,
+    });
+    expect(anonLines.length).toBe(1);
+    expect(anonLines[0]).not.toContain('海克斯大乱斗玩家');
+    expect(anonLines[0]).toContain('金克丝');
+  });
+});
+
+describe('Windows PowerShell 5.1 Script Pure-ASCII Safety', () => {
+  it('ensures winrt-ocr.ps1 and send-game-chat.ps1 contain only pure 7-bit ASCII characters', async () => {
     const fs = await import('node:fs/promises');
     const path = await import('node:path');
-    const content = await fs.readFile(
-      path.resolve(process.cwd(), 'electron/scripts/winrt-ocr.ps1'),
-      'utf8'
-    );
-    for (let i = 0; i < content.length; i++) {
-      expect(content.charCodeAt(i)).toBeLessThan(128);
+    for (const rel of ['electron/scripts/winrt-ocr.ps1', 'electron/scripts/send-game-chat.ps1']) {
+      const content = await fs.readFile(path.resolve(process.cwd(), rel), 'utf8');
+      for (let i = 0; i < content.length; i++) {
+        expect(content.charCodeAt(i), `${rel} char index ${i}`).toBeLessThan(128);
+      }
     }
   });
 });

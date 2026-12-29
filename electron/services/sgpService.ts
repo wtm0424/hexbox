@@ -782,9 +782,10 @@ export class MatchQueryService {
       }
 
       if (!foundFromSession) {
-        const cs = await this.lcu.apiGet<{ myTeam?: Array<Record<string, unknown>> }>(
-          '/lol-champ-select/v1/session'
-        ).catch(() => null);
+        const cs = await this.lcu.apiGet<{
+          myTeam?: Array<Record<string, unknown>>;
+          theirTeam?: Array<Record<string, unknown>>;
+        }>('/lol-champ-select/v1/session').catch(() => null);
         for (const p of cs?.myTeam || []) {
           const puuid = String(p.puuid || '');
           if (!puuid) continue;
@@ -793,6 +794,16 @@ export class MatchQueryService {
             riotId: String(p.gameName || p.summonerName || `队友 ${puuid.slice(0, 5)}`),
             championId: Number(p.championId || p.championPickIntent || 0),
             team: 'ally',
+          });
+        }
+        for (const p of cs?.theirTeam || []) {
+          const puuid = String(p.puuid || '');
+          if (!puuid) continue;
+          roster.push({
+            puuid,
+            riotId: String(p.gameName || p.summonerName || `对手 ${puuid.slice(0, 5)}`),
+            championId: Number(p.championId || p.championPickIntent || 0),
+            team: 'enemy',
           });
         }
       }

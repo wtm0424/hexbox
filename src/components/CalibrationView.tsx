@@ -271,6 +271,21 @@ export const CalibrationView: React.FC<Props> = ({ settings, connection, db, bri
 
             <div className="row" style={{ justifyContent: 'space-between' }}>
               <div>
+                <div style={{ fontSize: 13, fontWeight: 600 }}>发送上/下等马到聊天框快捷键</div>
+                <div style={{ fontSize: 11.5, color: 'var(--text-muted)' }}>
+                  选人阶段直发 LCU 聊天室，对局内按下无需切屏直接输入聊天框
+                </div>
+              </div>
+              <input
+                className="input-field mono"
+                style={{ width: 120, textAlign: 'center' }}
+                value={settings.chatSendHotkey || 'Alt+G'}
+                onChange={(e) => bridge.updateSettings({ chatSendHotkey: e.target.value })}
+              />
+            </div>
+
+            <div className="row" style={{ justifyContent: 'space-between' }}>
+              <div>
                 <div style={{ fontSize: 13, fontWeight: 600 }}>悬浮窗贴边方向</div>
                 <div style={{ fontSize: 11.5, color: 'var(--text-muted)' }}>
                   建议避开小地图一侧（默认右侧偏中上）

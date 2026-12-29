@@ -322,6 +322,7 @@ export interface AppSettings {
   scanHotkey: string;
   toggleOverlayHotkey: string;
   toggleClickThroughHotkey: string;
+  chatSendHotkey: string;
   overlayVisible: boolean;
   overlayClickThrough: boolean;
   overlayOpacity: number; // 0.65..1
@@ -465,6 +466,23 @@ export interface HexPilotStateSnapshot {
   settings: AppSettings;
 }
 
+export type ChatSendMode = 'auto' | 'champ-select' | 'ingame' | 'clipboard';
+
+export interface ChatSendRequest {
+  lines: string[];
+  mode: ChatSendMode;
+  allChat?: boolean;
+  delayMs?: number;
+}
+
+export interface ChatSendResponse {
+  ok: boolean;
+  channel: 'lcu-champ-select' | 'ingame-paste' | 'clipboard' | 'none';
+  sentCount: number;
+  message: string;
+  error?: string;
+}
+
 export interface HexPilotAPI {
   isElectron: boolean;
   getState: () => Promise<HexPilotStateSnapshot>;
@@ -479,6 +497,8 @@ export interface HexPilotAPI {
     mayhemOnly?: boolean;
   }) => Promise<PlayerMatchLookupResult>;
   fetchLiveTenPlayerScout: () => Promise<LiveTenPlayerScoutResult>;
+  sendChatMessages: (req: ChatSendRequest) => Promise<ChatSendResponse>;
+  setQuickChatDraft: (payload: { lines: string[]; allChat: boolean }) => Promise<void>;
   toggleOverlay: (visible?: boolean) => Promise<boolean>;
   setOverlayClickThrough: (enabled: boolean) => Promise<boolean>;
   openCalibrationOverlay: () => Promise<void>;

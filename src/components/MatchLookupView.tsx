@@ -8,12 +8,17 @@ import {
   Download,
   RefreshCw,
   Search,
+  Send,
   SlidersHorizontal,
   Swords,
   Users,
   X,
 } from 'lucide-react';
 import type { GameDatabase } from '../data/database';
+import {
+  buildHorseChatLines,
+  evaluateHorseMatchup,
+} from '../engine/horseEngine';
 import {
   computeComprehensivePlayerReport,
   type MatchDerivedMetrics,
@@ -1582,138 +1587,205 @@ export const MatchLookupView: React.FC<Props> = ({
       )}
 
       {/* ===== Mode B: Live 10-Player Scout ===== */}
-      {subMode === 'scout' && (
-        <div className="stack">
-          <div className="panel" style={{ padding: '12px 16px' }}>
-            <div className="row-wrap" style={{ justifyContent: 'space-between' }}>
-              <div style={{ fontSize: 12.5, color: 'var(--text-secondary)' }}>
-                进入选人或对局载入后，通过国服 SGP / LCU 自动并发拉取敌我 10 人近期海克斯大乱斗战绩；点击任意玩家直达上方高密度个人战绩页。
-              </div>
-              <button
-                className="btn btn-primary btn-sm"
-                onClick={() => void runLiveScout()}
-                disabled={scoutLoading}
-              >
-                <RefreshCw size={13} className={scoutLoading ? 'spin' : undefined} />
-                {scoutLoading ? '正在扫描 10 人...' : '重新扫描本局 10 人'}
-              </button>
-            </div>
-          </div>
+      {subMode === 'scout' && (() => {
+        const scoutHorseReport = scoutResult?.ok
+          ? evaluateHorseMatchup({
+              allies: scoutResult.allies,
+              enemies: scoutResult.enemies,
+              db,
+            })
+          : null;
 
-          {scoutLoading && !scoutResult && (
-            <div className="panel" style={{ textAlign: 'center', padding: '28px 16px', color: 'var(--text-secondary)' }}>
-              正在并发拉取本局敌我 10 名玩家的近期战绩...
-            </div>
-          )}
+        const handleSendScoutHorses = async () => {
+          if (!scoutHorseReport) return;
+          const lines = buildHorseChatLines(scoutHorseReport, {
+            scope: 'both',
+            detail: 'summary',
+            anonymous: false,
+          });
+          if (lines.length === 0) {
+            onShowToast('当前暂无可发送的战力播报文案');
+            return;
+          }
+          const res = await bridge.sendChatMessages({
+            lines,
+            mode: 'auto',
+            allChat: false,
+            delayMs: 1800,
+          });
+          onShowToast(res.message || res.error || (res.ok ? '已发送' : '发送失败'));
+        };
 
-          {scoutResult && !scoutResult.ok && (
-            <div className="panel" style={{ borderColor: 'rgba(179, 106, 20, 0.35)' }}>
-              <div style={{ fontSize: 13.5, fontWeight: 700, color: 'var(--amber)', marginBottom: 4 }}>
-                暂未获取到当前对局 10 人名单
-              </div>
-              <div style={{ fontSize: 12.5, color: 'var(--text-secondary)' }}>{scoutResult.error}</div>
-            </div>
-          )}
-
-          {scoutResult?.ok && (
-            <div className="grid-2">
-              {[
-                { title: '己方阵容（5 人）', list: scoutResult.allies, color: 'var(--teal)' },
-                { title: '敌方阵容（5 人）', list: scoutResult.enemies, color: 'var(--coral)' },
-              ].map((side) => (
-                <div key={side.title} className="panel">
-                  <div className="panel-header">
-                    <div className="panel-title" style={{ color: side.color }}>
-                      <Swords size={16} />
-                      {side.title}
-                    </div>
-                    <span className="panel-subtitle">点击名字直查完整战绩</span>
+        return (
+          <div className="stack">
+            <div className="panel" style={{ padding: '12px 16px' }}>
+              <div className="row-wrap" style={{ justifyContent: 'space-between', gap: 10 }}>
+                <div className="row-wrap" style={{ gap: 8 }}>
+                  <div style={{ fontSize: 12.5, color: 'var(--text-secondary)' }}>
+                    进入选人或对局载入后，通过国服 SGP / LCU 自动并发拉取敌我 10 人上等马 / 下等马战力；点击任意玩家直查完整个人战绩。
                   </div>
-                  <div className="stack" style={{ gap: 9 }}>
-                    {side.list.length === 0 ? (
-                      <div style={{ fontSize: 12.5, color: 'var(--text-muted)' }}>
-                        选人阶段仅可见己方队伍，进入载入画面后自动拉取敌方 5 人。
-                      </div>
-                    ) : (
-                      side.list.map((p) => {
-                        const c = db.championByKey.get(p.championId);
-                        return (
-                          <div key={p.puuid} className="list-row" style={{ alignItems: 'flex-start' }}>
-                            <SafeIcon src={c?.iconUrl} alt={c?.name || ''} className="champ-avatar" />
-                            <div style={{ flex: 1, minWidth: 0 }}>
-                              <div className="row-wrap" style={{ justifyContent: 'space-between', gap: 6 }}>
-                                <button
-                                  style={{ fontSize: 13.5, fontWeight: 700, color: 'var(--text-primary)' }}
-                                  onClick={() => handleJumpToPlayer(p.puuid, p.riotId)}
-                                >
-                                  {p.riotId}
-                                </button>
-                                <span
-                                  className={`tag-chip ${
-                                    p.streak >= 3 || p.recentWinRate >= 65
-                                      ? 'good'
-                                      : p.streak <= -3 || p.recentWinRate <= 35
-                                        ? 'warn'
-                                        : ''
-                                  }`}
-                                >
-                                  {p.badge}
-                                </span>
-                              </div>
-                              <div
-                                className="row-wrap mono"
-                                style={{
-                                  fontSize: 11.5,
-                                  color: 'var(--text-secondary)',
-                                  marginTop: 4,
-                                  gap: 10,
-                                }}
-                              >
-                                <span>
-                                  近 {p.recentGames} 场{' '}
-                                  <strong
-                                    style={{
-                                      color: p.recentWinRate >= 55 ? 'var(--emerald)' : 'var(--text-primary)',
-                                    }}
-                                  >
-                                    {p.recentWinRate}%
-                                  </strong>
-                                </span>
-                                {p.mayhemGames > 0 && (
-                                  <span style={{ color: 'var(--gold-bright)' }}>
-                                    海斗 {p.mayhemGames}场 {p.mayhemWinRate}%
-                                  </span>
-                                )}
-                                <span>KDA {p.avgKda}</span>
-                              </div>
-                              {p.topChampionIds.length > 0 && (
-                                <div className="row" style={{ gap: 4, marginTop: 5 }}>
-                                  <span style={{ fontSize: 11, color: 'var(--text-muted)' }}>常用：</span>
-                                  {p.topChampionIds.map((cid) => {
-                                    const tc = db.championByKey.get(cid);
-                                    return (
-                                      <SafeIcon
-                                        key={cid}
-                                        src={tc?.iconUrl}
-                                        alt={tc?.name || ''}
-                                        className="champ-avatar xs"
-                                      />
-                                    );
-                                  })}
-                                </div>
-                              )}
-                            </div>
-                          </div>
-                        );
-                      })
-                    )}
-                  </div>
+                  {scoutHorseReport && (
+                    <span
+                      className={`tag-chip ${
+                        scoutHorseReport.scoreDiff >= 4
+                          ? 'good'
+                          : scoutHorseReport.scoreDiff <= -4
+                            ? 'warn'
+                            : 'accent'
+                      }`}
+                    >
+                      {scoutHorseReport.advantageLabel}
+                    </span>
+                  )}
                 </div>
-              ))}
+                <div className="row-wrap" style={{ gap: 8 }}>
+                  {scoutHorseReport && (
+                    <button
+                      className="btn btn-secondary btn-sm"
+                      onClick={() => void handleSendScoutHorses()}
+                    >
+                      <Send size={13} />
+                      发送上/下等马到聊天框
+                    </button>
+                  )}
+                  <button
+                    className="btn btn-primary btn-sm"
+                    onClick={() => void runLiveScout()}
+                    disabled={scoutLoading}
+                  >
+                    <RefreshCw size={13} className={scoutLoading ? 'spin' : undefined} />
+                    {scoutLoading ? '正在扫描 10 人...' : '重新扫描本局 10 人'}
+                  </button>
+                </div>
+              </div>
             </div>
-          )}
-        </div>
-      )}
+
+            {scoutLoading && !scoutResult && (
+              <div className="panel" style={{ textAlign: 'center', padding: '28px 16px', color: 'var(--text-secondary)' }}>
+                正在并发拉取本局敌我 10 名玩家的近期战绩...
+              </div>
+            )}
+
+            {scoutResult && !scoutResult.ok && (
+              <div className="panel" style={{ borderColor: 'rgba(179, 106, 20, 0.35)' }}>
+                <div style={{ fontSize: 13.5, fontWeight: 700, color: 'var(--amber)', marginBottom: 4 }}>
+                  暂未获取到当前对局 10 人名单
+                </div>
+                <div style={{ fontSize: 12.5, color: 'var(--text-secondary)' }}>{scoutResult.error}</div>
+              </div>
+            )}
+
+            {scoutHorseReport && (
+              <div className="grid-2">
+                {[
+                  { title: '己方阵容（5 人）', side: scoutHorseReport.allies, color: 'var(--teal)' },
+                  { title: '敌方阵容（5 人）', side: scoutHorseReport.enemies, color: 'var(--coral)' },
+                ].map(({ title, side, color }) => (
+                  <div key={title} className="panel">
+                    <div className="panel-header">
+                      <div className="panel-title" style={{ color }}>
+                        <Swords size={16} />
+                        {title}
+                        {side.knownCount > 0 && (
+                          <span className="mono" style={{ fontSize: 12, color: 'var(--text-muted)', fontWeight: 600 }}>
+                            · 均分 {side.avgScore}
+                          </span>
+                        )}
+                      </div>
+                      <span className="panel-subtitle">点击名字直查完整战绩</span>
+                    </div>
+                    <div className="stack" style={{ gap: 9 }}>
+                      {side.players.length === 0 ? (
+                        <div style={{ fontSize: 12.5, color: 'var(--text-muted)' }}>
+                          选人阶段仅可见己方队伍，进入载入画面后自动拉取敌方 5 人。
+                        </div>
+                      ) : (
+                        side.players.map((p) => {
+                          const c = db.championByKey.get(p.championId);
+                          return (
+                            <div key={p.puuid} className="list-row" style={{ alignItems: 'flex-start' }}>
+                              <SafeIcon src={c?.iconUrl} alt={c?.name || ''} className="champ-avatar" />
+                              <div style={{ flex: 1, minWidth: 0 }}>
+                                <div className="row-wrap" style={{ justifyContent: 'space-between', gap: 6 }}>
+                                  <div className="row-wrap" style={{ gap: 6 }}>
+                                    <button
+                                      style={{ fontSize: 13.5, fontWeight: 700, color: 'var(--text-primary)' }}
+                                      onClick={() => handleJumpToPlayer(p.puuid, p.riotId)}
+                                    >
+                                      {p.riotId}
+                                    </button>
+                                    <span className={`horse-badge ${p.horseTier}`}>
+                                      {p.isTeamTopHorse ? '★ ' : p.isTeamBottomHorse ? '▼ ' : ''}
+                                      {p.horseLabel} {p.recentGames > 0 ? p.horseScore : ''}
+                                    </span>
+                                  </div>
+                                  <span
+                                    className={`tag-chip ${
+                                      p.streak >= 3 || p.recentWinRate >= 65
+                                        ? 'good'
+                                        : p.streak <= -3 || p.recentWinRate <= 35
+                                          ? 'warn'
+                                          : ''
+                                    }`}
+                                  >
+                                    {p.badge}
+                                  </span>
+                                </div>
+                                <div
+                                  className="row-wrap mono"
+                                  style={{
+                                    fontSize: 11.5,
+                                    color: 'var(--text-secondary)',
+                                    marginTop: 4,
+                                    gap: 10,
+                                  }}
+                                >
+                                  <span>
+                                    近 {p.recentGames} 场{' '}
+                                    <strong
+                                      style={{
+                                        color: p.recentWinRate >= 55 ? 'var(--emerald)' : 'var(--text-primary)',
+                                      }}
+                                    >
+                                      {p.recentWinRate}%
+                                    </strong>
+                                  </span>
+                                  {p.mayhemGames > 0 && (
+                                    <span style={{ color: 'var(--gold-bright)' }}>
+                                      海斗 {p.mayhemGames}场 {p.mayhemWinRate}%
+                                    </span>
+                                  )}
+                                  <span>KDA {p.avgKda}</span>
+                                </div>
+                                {p.topChampionIds.length > 0 && (
+                                  <div className="row" style={{ gap: 4, marginTop: 5 }}>
+                                    <span style={{ fontSize: 11, color: 'var(--text-muted)' }}>常用：</span>
+                                    {p.topChampionIds.map((cid) => {
+                                      const tc = db.championByKey.get(cid);
+                                      return (
+                                        <SafeIcon
+                                          key={cid}
+                                          src={tc?.iconUrl}
+                                          alt={tc?.name || ''}
+                                          className="champ-avatar xs"
+                                        />
+                                      );
+                                    })}
+                                  </div>
+                                )}
+                              </div>
+                            </div>
+                          );
+                        })
+                      )}
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+        );
+      })()}
 
       {/* ===== Shareable PNG Score Card Modal ===== */}
       {scoreCardUrl && (

@@ -109,6 +109,45 @@ function createWebFallbackBridge(): HexPilotAPI {
     async fetchLiveTenPlayerScout() {
       return createDemoLiveScout(defaultDatabase);
     },
+    async sendChatMessages(req) {
+      const cleanLines = (req.lines || []).map((l) => l.trim()).filter(Boolean);
+      if (cleanLines.length === 0) {
+        return { ok: false, channel: 'none', sentCount: 0, message: '播报内容为空', error: '播报内容为空' };
+      }
+      const joined = cleanLines.join('\n');
+      try {
+        if (typeof navigator !== 'undefined' && navigator.clipboard?.writeText) {
+          await navigator.clipboard.writeText(joined);
+        }
+      } catch {
+        // ignore headless clipboard permission errors
+      }
+      if (req.mode === 'champ-select') {
+        return {
+          ok: true,
+          channel: 'lcu-champ-select',
+          sentCount: cleanLines.length,
+          message: `模拟发送成功：已输出 ${cleanLines.length} 行到选人聊天室（Windows 桌面端连接国服后将直发 LCU 聊天框）`,
+        };
+      }
+      if (req.mode === 'ingame') {
+        return {
+          ok: true,
+          channel: 'ingame-paste',
+          sentCount: cleanLines.length,
+          message: `已复制 ${cleanLines.length} 行（Windows 桌面端将在游戏中自动按键粘贴发送到${req.allChat ? '所有人' : '队友'}聊天框）`,
+        };
+      }
+      return {
+        ok: true,
+        channel: 'clipboard',
+        sentCount: cleanLines.length,
+        message: `已复制 ${cleanLines.length} 行播报文案到剪贴板，游戏内按 Enter → Ctrl+V 即可发送`,
+      };
+    },
+    async setQuickChatDraft() {
+      // Electron main process caches draft for global hotkey; no-op in browser preview
+    },
     async toggleOverlay(visible) {
       settings.overlayVisible = visible ?? !settings.overlayVisible;
       emit();

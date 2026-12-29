@@ -13,6 +13,7 @@ import {
 import type {
   AppSettings,
   ChampSelectState,
+  ChatSendRequest,
   GamePhase,
   HexPilotStateSnapshot,
   LiveMatchState,
@@ -20,6 +21,8 @@ import type {
   OcrScanResponse,
   PostMatchRecord,
 } from '../src/types/game';
+import { buildHorseChatLines, evaluateHorseMatchup } from '../src/engine/horseEngine';
+import { ChatSendService } from './services/chatSendService';
 import { LcuService } from './services/lcuService';
 import { LiveClientService } from './services/liveClientService';
 import { OcrService } from './services/ocrService';
@@ -54,6 +57,7 @@ let simChampSelect: ChampSelectState = createSimulatorChampSelect(defaultDatabas
 let simLiveMatch: LiveMatchState = createSimulatorLiveMatch(defaultDatabase);
 
 let autoScanTimer: NodeJS.Timeout | null = null;
+let quickChatDraft: { lines: string[]; allChat: boolean } = { lines: [], allChat: false };
 
 function getStateSnapshot(): HexPilotStateSnapshot {
   const activePhase = simulatorActive
@@ -337,6 +341,43 @@ function registerHotkeys(): void {
     void storage.saveSettings(settings);
     broadcastState();
   });
+
+  safeRegister(settings.chatSendHotkey, () => {
+    void triggerQuickHorseChatSend();
+  });
+}
+
+async function triggerQuickHorseChatSend(): Promise<void> {
+  const activePhase = getStateSnapshot().connection.phase;
+  let lines = quickChatDraft.lines;
+  if (lines.length === 0) {
+    const scout =
+      simulatorActive && !lcuConnected
+        ? createDemoLiveScout(defaultDatabase)
+        : await matchQueryService.fetchLiveTenPlayerScout();
+    if (scout.ok) {
+      const report = evaluateHorseMatchup({
+        allies: scout.allies,
+        enemies: scout.enemies,
+        db: defaultDatabase,
+      });
+      lines = buildHorseChatLines(report, {
+        scope: 'both',
+        detail: 'summary',
+        anonymous: false,
+      });
+    }
+  }
+  if (lines.length === 0) return;
+  await chatSendService.sendMessages(
+    {
+      lines,
+      mode: 'auto',
+      allChat: quickChatDraft.allChat,
+      delayMs: 0,
+    },
+    activePhase
+  );
 }
 
 function refreshAutoScanTimer(): void {
@@ -428,6 +469,22 @@ function setupIpc(): void {
     }
     return matchQueryService.fetchLiveTenPlayerScout();
   });
+
+  ipcMain.handle('hexpilot:send-chat-messages', async (_evt, req: ChatSendRequest) => {
+    return chatSendService.sendMessages(req, getStateSnapshot().connection.phase);
+  });
+
+  ipcMain.handle(
+    'hexpilot:set-quick-chat-draft',
+    (_evt, payload: { lines: string[]; allChat: boolean }) => {
+      quickChatDraft = {
+        lines: Array.isArray(payload?.lines)
+          ? payload.lines.map((l) => String(l || '').trim()).filter(Boolean).slice(0, 6)
+          : [],
+        allChat: Boolean(payload?.allChat),
+      };
+    }
+  );
 
   ipcMain.handle('hexpilot:toggle-overlay', async (_evt, visible?: boolean) => {
     settings.overlayVisible = visible ?? !settings.overlayVisible;
@@ -587,6 +644,7 @@ const lcuService = new LcuService(defaultDatabase.meta.patch, {
 });
 
 const matchQueryService = new MatchQueryService(lcuService);
+const chatSendService = new ChatSendService(lcuService);
 
 const liveClientService = new LiveClientService(defaultDatabase, (connected, patchData) => {
   liveClientConnected = connected;

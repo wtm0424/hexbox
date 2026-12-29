@@ -129,7 +129,7 @@ export function App() {
           </div>
           <div>
             <div className="brand-title">HexPilot</div>
-            <div className="brand-sub mono">v1.3.0 · 数据 {defaultDatabase.meta.patch}</div>
+            <div className="brand-sub mono">v1.4.0 · 数据 {defaultDatabase.meta.patch}</div>
           </div>
         </div>
 
