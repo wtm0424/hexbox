@@ -185,16 +185,42 @@ export const OverlayHud: React.FC<Props> = ({
           <>
             <div className="overlay-card rank-1">
               <div className="row" style={{ justifyContent: 'space-between' }}>
-                <span style={{ fontSize: 12.5, fontWeight: 700 }}>推荐召唤师技能</span>
+                <div className="row" style={{ gap: 6 }}>
+                  <span style={{ fontSize: 12.5, fontWeight: 700 }}>推荐召唤师技能</span>
+                  {csAdvice.globalStat && (
+                    <span
+                      className="mono"
+                      style={{
+                        fontSize: 11,
+                        fontWeight: 700,
+                        color:
+                          csAdvice.globalStat.winRate >= 51.8
+                            ? 'var(--emerald)'
+                            : csAdvice.globalStat.winRate <= 48.2
+                              ? 'var(--coral)'
+                              : 'var(--gold-bright)',
+                      }}
+                    >
+                      国服 {csAdvice.globalStat.winRate.toFixed(1)}% · #{csAdvice.globalStat.rank}
+                    </span>
+                  )}
+                </div>
                 <TierBadge tier={csAdvice.tier} />
               </div>
-              <div className="row" style={{ gap: 8 }}>
-                {csAdvice.recommendedSpells.map((sp) => (
-                  <div key={sp.id} className="row" style={{ gap: 5 }}>
-                    <SafeIcon src={sp.iconUrl} alt={sp.name} className="item-icon sm" />
-                    <span style={{ fontSize: 12 }}>{sp.name}</span>
-                  </div>
-                ))}
+              <div className="row" style={{ justifyContent: 'space-between', gap: 8 }}>
+                <div className="row" style={{ gap: 8 }}>
+                  {csAdvice.recommendedSpells.map((sp) => (
+                    <div key={sp.id} className="row" style={{ gap: 5 }}>
+                      <SafeIcon src={sp.iconUrl} alt={sp.name} className="item-icon sm" />
+                      <span style={{ fontSize: 12 }}>{sp.name}</span>
+                    </div>
+                  ))}
+                </div>
+                {csAdvice.spellPairWinRate !== undefined && (
+                  <span className="mono" style={{ fontSize: 10.5, color: 'var(--text-muted)' }}>
+                    组合 {csAdvice.spellPairWinRate.toFixed(1)}%
+                  </span>
+                )}
               </div>
               <div style={{ fontSize: 11.5, color: 'var(--text-secondary)', lineHeight: 1.45 }}>
                 {csAdvice.spellReason}
@@ -211,7 +237,26 @@ export const OverlayHud: React.FC<Props> = ({
                     <div className="row" style={{ gap: 6 }}>
                       <SafeIcon src={b.champion.iconUrl} alt={b.champion.name} className="champ-avatar sm" />
                       <div>
-                        <div style={{ fontSize: 12, fontWeight: 600 }}>{b.champion.name}</div>
+                        <div className="row" style={{ gap: 5 }}>
+                          <span style={{ fontSize: 12, fontWeight: 600 }}>{b.champion.name}</span>
+                          {b.globalWinRate !== undefined && (
+                            <span
+                              className="mono"
+                              style={{
+                                fontSize: 10.5,
+                                fontWeight: 700,
+                                color:
+                                  b.globalWinRate >= 51.8
+                                    ? 'var(--emerald)'
+                                    : b.globalWinRate <= 48.2
+                                      ? 'var(--coral)'
+                                      : 'var(--text-secondary)',
+                              }}
+                            >
+                              {b.globalWinRate.toFixed(1)}%
+                            </span>
+                          )}
+                        </div>
                         <div style={{ fontSize: 10.5, color: 'var(--text-muted)' }}>{b.reason}</div>
                       </div>
                     </div>
@@ -233,7 +278,21 @@ export const OverlayHud: React.FC<Props> = ({
                       <span style={{ fontSize: 12, fontWeight: 600 }}>{entry.augment.name}</span>
                       <RarityBadge rarity={entry.augment.rarity} />
                     </div>
-                    <TierBadge tier={entry.tier} />
+                    <div className="row" style={{ gap: 5, flexShrink: 0 }}>
+                      {entry.globalWinRate !== undefined && (
+                        <span
+                          className="mono"
+                          style={{
+                            fontSize: 10.5,
+                            fontWeight: 700,
+                            color: entry.globalWinRate >= 52 ? 'var(--emerald)' : 'var(--text-secondary)',
+                          }}
+                        >
+                          {entry.globalWinRate.toFixed(1)}%
+                        </span>
+                      )}
+                      <TierBadge tier={entry.tier} />
+                    </div>
                   </div>
                 ))}
               </div>
@@ -241,8 +300,15 @@ export const OverlayHud: React.FC<Props> = ({
 
             {build && (
               <div className="overlay-card">
-                <div style={{ fontSize: 11.5, fontWeight: 700, color: 'var(--teal)' }}>
-                  常规核心出装预览
+                <div className="row" style={{ justifyContent: 'space-between' }}>
+                  <span style={{ fontSize: 11.5, fontWeight: 700, color: 'var(--teal)' }}>
+                    国服主流核心出装预览
+                  </span>
+                  {build.globalCoreBuilds?.[0] && (
+                    <span className="mono" style={{ fontSize: 10.5, color: 'var(--emerald)' }}>
+                      胜率 {build.globalCoreBuilds[0].winRate.toFixed(1)}%
+                    </span>
+                  )}
                 </div>
                 <div className="row" style={{ gap: 6, flexWrap: 'wrap' }}>
                   {build.starter && (
@@ -391,6 +457,59 @@ export const OverlayHud: React.FC<Props> = ({
                           <TierBadge tier={rec.tier} />
                         </div>
                       </div>
+                      {rec.globalWinRate !== undefined && (
+                        <div
+                          className="row-wrap mono"
+                          style={{
+                            gap: 8,
+                            fontSize: 11,
+                            color: 'var(--text-secondary)',
+                            background: 'rgba(255, 255, 255, 0.04)',
+                            padding: '3px 7px',
+                            borderRadius: 5,
+                          }}
+                        >
+                          <span
+                            style={{
+                              fontWeight: 700,
+                              color:
+                                rec.globalWinRate >= 52
+                                  ? 'var(--emerald)'
+                                  : rec.globalWinRate <= 48
+                                    ? 'var(--coral)'
+                                    : 'var(--text-primary)',
+                            }}
+                          >
+                            国服 {rec.globalWinRate.toFixed(1)}%
+                            {rec.winRateDelta !== undefined && (
+                              <span
+                                style={{
+                                  marginLeft: 3,
+                                  color:
+                                    rec.winRateDelta >= 0.5
+                                      ? 'var(--emerald)'
+                                      : rec.winRateDelta <= -0.5
+                                        ? 'var(--coral)'
+                                        : 'var(--text-secondary)',
+                                }}
+                              >
+                                ({rec.winRateDelta >= 0 ? '+' : ''}
+                                {rec.winRateDelta.toFixed(1)}%)
+                              </span>
+                            )}
+                          </span>
+                          {rec.highWinRate != null && (
+                            <span>前5% {rec.highWinRate.toFixed(1)}%</span>
+                          )}
+                          {rec.globalGames !== undefined && (
+                            <span style={{ color: 'var(--text-muted)' }}>
+                              {rec.globalGames >= 10000
+                                ? `${(rec.globalGames / 10000).toFixed(1)}万场`
+                                : `${rec.globalGames}场`}
+                            </span>
+                          )}
+                        </div>
+                      )}
                       <div style={{ fontSize: 11.5, color: 'var(--text-secondary)', lineHeight: 1.45 }}>
                         {rec.reasons[0]}
                       </div>
@@ -424,8 +543,12 @@ export const OverlayHud: React.FC<Props> = ({
                   <span style={{ fontSize: 11.5, fontWeight: 700, color: 'var(--gold-bright)' }}>
                     {myChampion?.name} · 动态推荐出装
                   </span>
-                  <span style={{ fontSize: 10.5, color: 'var(--text-muted)' }}>
-                    {pickedAugments.length > 0 ? `已联动 ${pickedAugments.length} 符文` : '已结合敌方阵容'}
+                  <span className="mono" style={{ fontSize: 10.5, color: 'var(--text-muted)' }}>
+                    {pickedAugments.length > 0
+                      ? `已联动 ${pickedAugments.length} 符文`
+                      : build.globalCoreBuilds?.[0]
+                        ? `主流胜率 ${build.globalCoreBuilds[0].winRate.toFixed(1)}%`
+                        : '已结合敌方阵容'}
                   </span>
                 </div>
                 <div className="row" style={{ gap: 6, flexWrap: 'wrap' }}>

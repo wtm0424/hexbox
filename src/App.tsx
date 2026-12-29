@@ -129,7 +129,7 @@ export function App() {
           </div>
           <div>
             <div className="brand-title">HexPilot</div>
-            <div className="brand-sub mono">v1.2.1 · 数据 {defaultDatabase.meta.patch}</div>
+            <div className="brand-sub mono">v1.3.0 · 数据 {defaultDatabase.meta.patch}</div>
           </div>
         </div>
 
@@ -275,7 +275,10 @@ export function App() {
           <div className="topbar-left">
             <h1 className="page-title">{tabTitles[tab]}</h1>
             <span className="patch-pill mono">
-              Patch {defaultDatabase.meta.patch} · {defaultDatabase.meta.augmentCount} 符文 · 开源免费
+              Patch {defaultDatabase.meta.patch} · {defaultDatabase.meta.augmentCount} 符文
+              {defaultDatabase.globalStatsMeta
+                ? ` · ${Math.round(defaultDatabase.globalStatsMeta.validMatches / 10000).toLocaleString('zh-CN')}万场国服胜率`
+                : ' · 开源免费'}
             </span>
           </div>
 

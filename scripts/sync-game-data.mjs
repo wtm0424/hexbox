@@ -563,6 +563,7 @@ async function main() {
   console.log(`    Compiled ${champions.length} official champions.`);
 
   const items = [];
+  const seenItemIds = new Set();
   const seenItemNames = new Set();
   for (const [id, item] of Object.entries(itemData.data)) {
     // Only standard Howling Abyss (Map 12) shop items (exclude 22xxxx/32xxxx/77xxxx duplicates)
@@ -577,9 +578,10 @@ async function main() {
     const isCompleted = (!item.into || item.into.length === 0) && totalGold >= 2100;
     if (!isBoots && !isStarter && !isCompleted) continue;
 
+    seenItemIds.add(String(id));
     seenItemNames.add(item.name);
     items.push({
-      id,
+      id: String(id),
       name: item.name,
       gold: totalGold,
       plaintext: item.plaintext || cleanHtml(item.description).slice(0, 70),
@@ -590,8 +592,6 @@ async function main() {
       iconUrl: `https://ddragon.leagueoflegends.com/cdn/${patch}/img/item/${id}.png`,
     });
   }
-  items.sort((a, b) => Number(a.id) - Number(b.id));
-  console.log(`    Compiled ${items.length} Howling Abyss items.`);
 
   const aramSpellIds = new Set([
     'SummonerFlash',
@@ -628,26 +628,224 @@ async function main() {
       iconUrl: `https://ddragon.leagueoflegends.com/cdn/${patch}/img/spell/${s.id}.png`,
     }));
 
+  console.log('4/6 Fetching China ARAM: Mayhem global win-rate stats (czgreat/aramhex-data, CC BY-NC 4.0)...');
+  const ARAMHEX_RAW = 'https://raw.githubusercontent.com/czgreat/aramhex-data/main';
+  const latest = await fetchJson(`${ARAMHEX_RAW}/latest.json`);
+  const statBase = `${ARAMHEX_RAW}/${latest.path}`;
+  console.log(`    Dataset: Patch ${latest.patch} (${latest.mode_label}, seq ${latest.seq}, ${latest.matches.toLocaleString()} valid matches)`);
+
+  const [
+    ahMeta,
+    ahHeroes,
+    ahHighHeroes,
+    ahHeroAugs,
+    ahHighHeroAugs,
+    ahCoreBuilds,
+    ahHeroItems,
+    ahEqHeroes,
+    ahHeroSpells,
+    ahItemMeta,
+  ] = await Promise.all([
+    fetchJson(`${statBase}/meta.json`),
+    fetchJson(`${statBase}/heroes.json`),
+    fetchJson(`${statBase}/bands/high/heroes.json`).catch(() => ({})),
+    fetchJson(`${statBase}/hero_augments.json`),
+    fetchJson(`${statBase}/bands/high/hero_augments.json`).catch(() => ({})),
+    fetchJson(`${statBase}/core_builds.json`).catch(() => ({})),
+    fetchJson(`${statBase}/hero_items.json`).catch(() => ({})),
+    fetchJson(`${statBase}/equipment_heroes.json`).catch(() => ({})),
+    fetchJson(`${statBase}/hero_spells.json`).catch(() => ({})),
+    fetchJson(`${statBase}/item_metadata.json`).catch(() => ({})),
+  ]);
+
+  const round2 = (n) => Math.round(Number(n || 0) * 100) / 100;
+  const pct2 = (ratio) => round2(Number(ratio || 0) * 100);
+
+  // Merge Mayhem-exclusive / missing items referenced in core_builds & hero_items (e.g., 123430 毁坏仪式, 124011 花晓之剑)
+  const referencedItemIds = new Set();
+  for (const builds of Object.values(ahCoreBuilds || {})) {
+    for (const b of builds || []) {
+      for (const id of b.items || []) referencedItemIds.add(String(id));
+    }
+  }
+  for (const itemMap of Object.values(ahHeroItems || {})) {
+    for (const [id, st] of Object.entries(itemMap || {})) {
+      if (Number(st?.games || 0) >= 500) referencedItemIds.add(String(id));
+    }
+  }
+
+  let addedMayhemItems = 0;
+  for (const itemId of referencedItemIds) {
+    if (seenItemIds.has(itemId)) continue;
+    const im = ahItemMeta?.[itemId];
+    const ddItem = itemData.data?.[itemId];
+    const name = im?.name || ddItem?.name;
+    if (!name) continue;
+    const tags = Array.isArray(im?.types) ? im.types : ddItem?.tags || [];
+    const totalGold = Number(im?.total || ddItem?.gold?.total || 2800);
+    const fakeItemObj = {
+      name,
+      plaintext: ddItem?.plaintext || '',
+      description: ddItem?.description || '',
+      tags,
+      stats: ddItem?.stats || {},
+    };
+    seenItemIds.add(itemId);
+    items.push({
+      id: itemId,
+      name,
+      gold: totalGold,
+      plaintext: ddItem?.plaintext || `海克斯大乱斗成装 (${totalGold}G)`,
+      tags,
+      traits: inferItemTraits(fakeItemObj),
+      isBoots: tags.includes('Boots'),
+      isStarter: false,
+      iconUrl: im?.icon || `https://ddragon.leagueoflegends.com/cdn/${patch}/img/item/${itemId}.png`,
+    });
+    addedMayhemItems++;
+  }
+  items.sort((a, b) => Number(a.id) - Number(b.id));
+  console.log(`    Compiled ${items.length} items (including ${addedMayhemItems} ARAM Mayhem items).`);
+
+  // Compact globalStats dataset
+  const gsChampions = {};
+  for (const [ck, h] of Object.entries(ahHeroes || {})) {
+    const hi = ahHighHeroes?.[ck];
+    gsChampions[ck] = {
+      w: pct2(h.win_rate),
+      p: pct2(h.pick_rate),
+      g: Number(h.games || 0),
+      r: Number(h.rank || 0),
+      hw: hi ? pct2(hi.win_rate) : null,
+      hg: hi ? Number(hi.games || 0) : 0,
+      hr: hi ? Number(hi.rank || 0) : null,
+    };
+  }
+
+  const gsHeroAugments = {};
+  for (const [ck, augMap] of Object.entries(ahHeroAugs || {})) {
+    const hiMap = ahHighHeroAugs?.[ck] || {};
+    const out = {};
+    for (const [aid, st] of Object.entries(augMap || {})) {
+      const games = Number(st.games || 0);
+      if (games < 10) continue;
+      const hi = hiMap[aid];
+      const hiGames = Number(hi?.games || 0);
+      // Tuple: [winRatePct, games, highWinRatePct | null, highGames]
+      out[aid] = [
+        pct2(st.win_rate),
+        games,
+        hi && hiGames >= 20 ? pct2(hi.win_rate) : null,
+        hiGames,
+      ];
+    }
+    gsHeroAugments[ck] = out;
+  }
+
+  const gsCoreBuilds = {};
+  for (const [ck, builds] of Object.entries(ahCoreBuilds || {})) {
+    if (!Array.isArray(builds) || builds.length === 0) continue;
+    gsCoreBuilds[ck] = builds.slice(0, 3).map((b) => ({
+      items: (b.items || []).map(String),
+      w: pct2(b.win),
+      p: pct2(b.pick),
+      g: Number(b.games || 0),
+    }));
+  }
+
+  const gsHeroItems = {};
+  for (const [ck, itemMap] of Object.entries(ahHeroItems || {})) {
+    const denom = Math.max(1, Number(ahEqHeroes?.[ck]?.games || ahHeroes?.[ck]?.games || 1));
+    const coreSet = new Set(
+      (gsCoreBuilds[ck] || []).flatMap((b) => b.items)
+    );
+    const entries = Object.entries(itemMap || {})
+      .map(([id, st]) => ({
+        id: String(id),
+        w: pct2(st.win_rate),
+        p: pct2(Number(st.games || 0) / denom),
+        g: Number(st.games || 0),
+      }))
+      .filter((x) => coreSet.has(x.id) || x.g >= 200);
+
+    // Keep all core-build items plus top 24 most-built items per champion
+    const sorted = entries.sort((a, b) => b.g - a.g);
+    const kept = new Map();
+    for (const item of sorted) {
+      if (coreSet.has(item.id) || kept.size < 24) {
+        kept.set(item.id, [item.w, item.p, item.g]);
+      }
+    }
+    gsHeroItems[ck] = Object.fromEntries(kept);
+  }
+
+  const gsHeroSpells = {};
+  for (const [ck, spellMap] of Object.entries(ahHeroSpells || {})) {
+    const denom = Math.max(1, Number(ahHeroes?.[ck]?.games || 1));
+    const pairs = Object.entries(spellMap || {})
+      .map(([pairKey, st]) => {
+        const parts = pairKey.split('+').map(Number).filter((n) => Number.isFinite(n) && n > 0);
+        if (parts.length !== 2) return null;
+        return {
+          s: [parts[0], parts[1]],
+          w: pct2(st.win_rate),
+          p: pct2(Number(st.games || 0) / denom),
+          g: Number(st.games || 0),
+        };
+      })
+      .filter((x) => x && x.g >= 200)
+      .sort((a, b) => b.g - a.g)
+      .slice(0, 3);
+    if (pairs.length > 0) gsHeroSpells[ck] = pairs;
+  }
+
+  const globalStats = {
+    meta: {
+      source: 'AramHex 国服海克斯大乱斗公开统计',
+      repoUrl: 'https://github.com/czgreat/aramhex-data',
+      license: 'CC BY-NC 4.0',
+      patch: String(latest.patch || patch),
+      seq: Number(latest.seq || 0),
+      snapshotAt: String(latest.snapshot_at || new Date().toISOString()),
+      validMatches: Number(latest.matches || ahMeta?.matches?.valid || 0),
+      collectedMatches: Number(latest.matches_detail?.collected || ahMeta?.matches?.collected || 0),
+      regions: Array.isArray(ahMeta?.regions)
+        ? ahMeta.regions
+        : ['艾欧尼亚', '黑色玫瑰', '联盟一区', '联盟二区', '联盟三区', '联盟四区', '联盟五区'],
+    },
+    champions: gsChampions,
+    heroAugments: gsHeroAugments,
+    coreBuilds: gsCoreBuilds,
+    heroItems: gsHeroItems,
+    heroSpells: gsHeroSpells,
+  };
+
   const meta = {
     patch,
     syncedAt: new Date().toISOString(),
-    source: 'Riot Data Dragon + CommunityDragon (zh_CN)',
+    source: 'Riot Data Dragon + CommunityDragon (zh_CN) + AramHex 国服统计 (CC BY-NC 4.0)',
     augmentCount: augments.length,
     championCount: champions.length,
     itemCount: items.length,
     mayhemQueueIds: [2400, 2401, 2403, 2405, 2410, 2450, 3240, 3270, 3280],
+    globalStatsPatch: globalStats.meta.patch,
+    globalStatsMatches: globalStats.meta.validMatches,
+    globalStatsSnapshotAt: globalStats.meta.snapshotAt,
+    globalStatsSource: 'github.com/czgreat/aramhex-data (CC BY-NC 4.0)',
   };
 
-  console.log('4/5 Writing offline JSON datasets...');
+  console.log('5/6 Writing offline JSON datasets...');
   await Promise.all([
     fs.writeFile(path.join(OUT_DIR, 'augments.json'), JSON.stringify(augments, null, 2)),
     fs.writeFile(path.join(OUT_DIR, 'champions.json'), JSON.stringify(champions, null, 2)),
     fs.writeFile(path.join(OUT_DIR, 'items.json'), JSON.stringify(items, null, 2)),
     fs.writeFile(path.join(OUT_DIR, 'summoners.json'), JSON.stringify(summoners, null, 2)),
+    fs.writeFile(path.join(OUT_DIR, 'globalStats.json'), JSON.stringify(globalStats)),
     fs.writeFile(path.join(OUT_DIR, 'meta.json'), JSON.stringify(meta, null, 2)),
   ]);
 
-  console.log('5/5 Done!', meta);
+  const gsSizeKb = Math.round(Buffer.byteLength(JSON.stringify(globalStats), 'utf8') / 1024);
+  console.log(`6/6 Done! globalStats.json = ${gsSizeKb} KB`, meta);
 }
 
 main().catch((err) => {

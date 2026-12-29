@@ -1,10 +1,10 @@
 {
   "patch": "16.24.1",
-  "syncedAt": "2026-12-27T11:23:41.226Z",
-  "source": "Riot Data Dragon + CommunityDragon (zh_CN)",
+  "syncedAt": "2026-12-29T03:05:35.282Z",
+  "source": "Riot Data Dragon + CommunityDragon (zh_CN) + AramHex 国服统计 (CC BY-NC 4.0)",
   "augmentCount": 244,
   "championCount": 173,
-  "itemCount": 115,
+  "itemCount": 119,
   "mayhemQueueIds": [
     2400,
     2401,
@@ -15,5 +15,9 @@
     3240,
     3270,
     3280
-  ]
+  ],
+  "globalStatsPatch": "16.24",
+  "globalStatsMatches": 64451257,
+  "globalStatsSnapshotAt": "2026-12-23T11:00:00+08:00",
+  "globalStatsSource": "github.com/czgreat/aramhex-data (CC BY-NC 4.0)"
 }

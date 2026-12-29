@@ -151,11 +151,23 @@ export interface ScoreAugmentInput {
   db: GameDatabase;
 }
 
+function formatSampleZh(games: number): string {
+  if (games >= 10000) return `${(games / 10000).toFixed(1)}万场`;
+  if (games >= 1000) return `${(games / 1000).toFixed(1)}千场`;
+  return `${games}场`;
+}
+
 export function scoreSingleAugment(input: ScoreAugmentInput): {
   score: number;
   tier: PowerTier;
   synergyTags: string[];
   reasons: string[];
+  globalWinRate?: number;
+  globalGames?: number;
+  highWinRate?: number | null;
+  highGames?: number;
+  winRateDelta?: number;
+  lowSample?: boolean;
 } {
   const { champion, augment, pickedAugments, allyChampions, enemyChampions, db } = input;
   const champTraits = new Set(champion.traits);
@@ -177,11 +189,12 @@ export function scoreSingleAugment(input: ScoreAugmentInput): {
   const hasApToAd =
     pickedAugments.some((a) => a.traits.includes('convertApToAd') || a.name.includes('魔法转物理'));
 
-  let score = augment.basePower;
+  let staticRuleScore = augment.basePower;
+  let liveSynergyDelta = 0;
   const reasons: string[] = [];
   const tags: string[] = [];
 
-  // 1. Archetype baseline weight
+  // 1. Archetype baseline weight (split static fit vs live conversion boost)
   const archWeights = ARCHETYPE_WEIGHTS[champion.damageType] || ARCHETYPE_WEIGHTS.ad;
   let archDelta = 0;
   const matchedPositiveTraits: string[] = [];
@@ -190,17 +203,20 @@ export function scoreSingleAugment(input: ScoreAugmentInput): {
   for (const t of augTraits) {
     let w = archWeights[t] ?? 0;
 
-    // Flip/boost weights when special conversion augments are active
+    // Flip/boost weights when special conversion augments are active (applied as live delta!)
     if (hasJeweled && t === 'crit' && (champion.damageType === 'ap' || champion.damageType === 'support')) {
-      w = 12;
+      liveSynergyDelta += 14;
+      w = Math.max(w, 4);
       tags.push('珠光法暴联动');
     }
     if (hasAdToAp && t === 'ad' && champion.damageType === 'ap') {
-      w = 9;
+      liveSynergyDelta += 10;
+      w = Math.max(w, 3);
       tags.push('物转法加成');
     }
     if (hasApToAd && t === 'ap' && champion.damageType === 'ad') {
-      w = 9;
+      liveSynergyDelta += 10;
+      w = Math.max(w, 3);
       tags.push('法转物加成');
     }
 
@@ -219,27 +235,27 @@ export function scoreSingleAugment(input: ScoreAugmentInput): {
 
   // Cap archetype delta so multi-tagged augments don't explode
   archDelta = Math.max(-22, Math.min(20, archDelta * 0.72));
-  score += archDelta;
+  staticRuleScore += archDelta;
 
   // 2. Signature mechanic checks (range, melee, spell-crit, conversion, item upgrades)
   const api = augment.apiName;
   if (/ScopedWeapons|ScopierWeapons|ScopiestWeapons/i.test(api) || augment.name.includes('瞄准镜')) {
     if (champion.roles.includes('Marksman') || champTraits.has('onHit')) {
-      score += 12;
+      staticRuleScore += 12;
       tags.push('射程质变');
       reasons.push(`${champion.name} 依赖普攻输出，额外射程在大乱斗团战拉扯中属于质变提升。`);
     } else if (!champion.isRanged && (champion.roles.includes('Fighter') || champion.roles.includes('Assassin'))) {
-      score += 4;
+      staticRuleScore += 4;
       tags.push('近战手感提升');
     } else {
-      score -= 8;
+      staticRuleScore -= 8;
       reasons.push(`${champion.name} 以技能输出为主，普攻射程收益相对有限。`);
     }
   }
 
   if (/JeweledGauntlet/i.test(api) || augment.name.includes('珠光护手')) {
     if (champion.damageType === 'ap' || champTraits.has('burst') || champion.roles.includes('Mage')) {
-      score += 13;
+      staticRuleScore += 13;
       tags.push('技能暴击天花板');
       reasons.push(`技能可暴击大幅拉高 ${champion.name} 的团战爆发上限，后续拿暴击卡或出影焰收益翻倍。`);
     }
@@ -247,35 +263,35 @@ export function scoreSingleAugment(input: ScoreAugmentInput): {
 
   if (augTraits.has('convertAdToAp')) {
     if (champion.damageType === 'ap' || champion.damageType === 'hybrid') {
-      score += 7;
+      staticRuleScore += 7;
       tags.push('高法强转换');
       reasons.push(`可把高性价比物理装/攻击力转为法强，给 ${champion.name} 提供额外出装路线。`);
     } else {
-      score -= 10;
+      staticRuleScore -= 10;
     }
   }
 
   if (augTraits.has('convertApToAd')) {
     if (champion.damageType === 'ad' || champion.damageType === 'hybrid') {
-      score += 7;
+      staticRuleScore += 7;
       tags.push('法强转物理');
     } else {
-      score -= 10;
+      staticRuleScore -= 10;
     }
   }
 
   if (augTraits.has('snowball')) {
     if (!champion.isRanged || champion.damageType === 'tank' || champion.roles.includes('Assassin')) {
-      score += 8;
+      staticRuleScore += 8;
       tags.push('雪球开团');
       reasons.push(`近战/突进定位与雪球机制高度契合，强化进场频率与黏人能力。`);
     } else {
-      score -= 5;
+      staticRuleScore -= 5;
     }
   }
 
   if (augTraits.has('mana') && !champTraits.has('mana')) {
-    score -= 12;
+    staticRuleScore -= 12;
     reasons.push(`${champion.name} 不消耗法力值，蓝量相关收益几乎吃不到。`);
   }
 
@@ -289,17 +305,17 @@ export function scoreSingleAugment(input: ScoreAugmentInput): {
         (linked.traits.includes('healShield') && champion.damageType === 'support');
 
       if (itemFits) {
-        score += 7;
+        staticRuleScore += 7;
         tags.push(`绑定升级·${linked.name}`);
         reasons.push(`自带「${linked.name}」强化且契合 ${champion.name} 核心出装，成型速度快。`);
       } else {
-        score -= 7;
+        staticRuleScore -= 7;
         reasons.push(`绑定的「${linked.name}」偏离 ${champion.name} 常规出装路线，容易拖节奏。`);
       }
     }
   }
 
-  // 3. Already-picked augment combo synergy (整局联动)
+  // 3. Already-picked augment combo synergy (整局联动 — live delta)
   let comboBonus = 0;
   const comboTraits: string[] = [];
   for (const t of augTraits) {
@@ -311,41 +327,69 @@ export function scoreSingleAugment(input: ScoreAugmentInput): {
   }
   if (pickedNames.size > 0 && comboBonus >= 3.5) {
     const cappedCombo = Math.min(11, comboBonus);
-    score += cappedCombo;
+    liveSynergyDelta += cappedCombo;
     tags.push('整局流派联动');
     reasons.push(`与已选海克斯在「${comboTraits.slice(0, 2).join(' + ')}」方向形成滚雪球联动。`);
   }
 
-  // 4. Enemy & Ally Composition Adjustments (阵容针对)
+  // 4. Enemy & Ally Composition Adjustments (阵容针对 — live delta)
   const enemyTanks = enemyChampions.filter((c) => c.damageType === 'tank' || c.roles.includes('Tank')).length;
   const enemyAp = enemyChampions.filter((c) => c.damageType === 'ap').length;
   const enemyAssassins = enemyChampions.filter((c) => c.roles.includes('Assassin')).length;
   const enemySquishy = enemyChampions.filter((c) => c.isRanged && c.damageType !== 'tank').length;
 
   if (enemyTanks >= 2 && (augTraits.has('burnDot') || augTraits.has('onHit') || augTraits.has('execute') || augTraits.has('lifesteal'))) {
-    score += 5;
+    liveSynergyDelta += 5;
     tags.push('克制多前排');
     reasons.push(`敌方有 ${enemyTanks} 名坦度前排，持续打坦/续航收益显著放大。`);
   }
   if (enemyAssassins >= 2 && (augTraits.has('healShield') || augTraits.has('tank') || augTraits.has('cc') || augment.name.includes('中娅'))) {
-    score += 4.5;
+    liveSynergyDelta += 4.5;
     tags.push('防突进保命');
     reasons.push(`敌方突进刺客较多，保命与反手控制可明显提升团战存活率。`);
   }
   if (enemySquishy >= 3 && (augTraits.has('poke') || augTraits.has('burst') || augTraits.has('range') || augTraits.has('snowball'))) {
-    score += 4;
+    liveSynergyDelta += 4;
     tags.push('压制脆皮阵容');
   }
   if (enemyAp >= 3 && (augTraits.has('healShield') || augTraits.has('tank'))) {
-    score += 3;
+    liveSynergyDelta += 3;
   }
 
   // Ally enchanter / front-line check
   const allyCarries = allyChampions.filter((c) => c.roles.includes('Marksman') || c.roles.includes('Mage')).length;
   if (allyCarries >= 3 && champion.damageType === 'support' && augTraits.has('healShield')) {
-    score += 4;
+    liveSynergyDelta += 4;
     tags.push('多核保护收益高');
   }
+
+  // 5. Blend real China ARAM: Mayhem global win-rate stats (64.45M matches) with rule baseline
+  const globalStat = db.getAugmentGlobalStat(champion.key, augment.id);
+  let blendedBase = staticRuleScore;
+  if (globalStat) {
+    // Map Bayesian-smoothed win-rate delta vs champion baseline into calibrated 38..96 score
+    const empiricalScore = Math.max(38, Math.min(96, 73 + globalStat.winRateDelta * 4.4));
+    const empWeight = Math.min(0.68, (globalStat.games / (globalStat.games + 400)) * 0.68);
+    blendedBase = empiricalScore * empWeight + staticRuleScore * (1 - empWeight);
+
+    const deltaSign = globalStat.winRateDelta >= 0 ? '+' : '';
+    const statLine = globalStat.lowSample
+      ? `国服 ${db.globalStatsMeta?.patch || db.meta.patch} 胜率 ${globalStat.winRate.toFixed(1)}%（样本偏少 ${formatSampleZh(globalStat.games)}，结合规则评估）。`
+      : `国服 ${db.globalStatsMeta?.patch || db.meta.patch} 实测胜率 ${globalStat.winRate.toFixed(1)}%（较${champion.name}均值 ${deltaSign}${globalStat.winRateDelta.toFixed(1)}%，样本 ${formatSampleZh(globalStat.games)}）。`;
+    reasons.unshift(statLine);
+
+    if (!globalStat.lowSample && globalStat.winRateDelta >= 3.0) {
+      tags.unshift('国服高胜率核心');
+    } else if (!globalStat.lowSample && globalStat.winRateDelta <= -3.5) {
+      tags.unshift('国服低胜率慎选');
+    }
+  } else if (db.getChampionGlobalStat(champion.key)) {
+    // Champion has full China empirical coverage, so unrecorded/out-of-pool augments
+    // stay capped below verified empirical S/S+ meta winners unless boosted by live synergies.
+    blendedBase = Math.min(staticRuleScore, 78);
+  }
+
+  const totalScore = blendedBase + liveSynergyDelta;
 
   // Ensure every card has clean, specific Chinese reasons & tags
   if (reasons.length === 0) {
@@ -375,12 +419,18 @@ export function scoreSingleAugment(input: ScoreAugmentInput): {
     }
   }
 
-  const finalScore = Math.round(Math.min(99, Math.max(35, score)));
+  const finalScore = Math.round(Math.min(99, Math.max(35, totalScore)));
   return {
     score: finalScore,
     tier: scoreToTier(finalScore),
     synergyTags: Array.from(new Set(tags)).slice(0, 3),
     reasons: reasons.slice(0, 2),
+    globalWinRate: globalStat?.winRate,
+    globalGames: globalStat?.games,
+    highWinRate: globalStat?.highWinRate,
+    highGames: globalStat?.highGames,
+    winRateDelta: globalStat?.winRateDelta,
+    lowSample: globalStat?.lowSample,
   };
 }
 
@@ -423,6 +473,12 @@ export function evaluateAugmentChoices(params: {
       reasons: res.reasons,
       linkedItem: augment.linkedItemId ? db.itemById.get(augment.linkedItemId) : undefined,
       confidence: confidences[slotIndex],
+      globalWinRate: res.globalWinRate,
+      globalGames: res.globalGames,
+      highWinRate: res.highWinRate,
+      highGames: res.highGames,
+      winRateDelta: res.winRateDelta,
+      lowSample: res.lowSample,
     };
   });
 
@@ -440,15 +496,17 @@ export function evaluateAugmentChoices(params: {
   let detail = '按快捷键抓取屏幕三选一区域，或直接在下方搜索选择卡片进行离线评分。';
 
   if (best) {
+    const wrTag =
+      best.globalWinRate !== undefined ? ` · 国服胜率 ${best.globalWinRate.toFixed(1)}%` : '';
     if (shouldReroll) {
-      headline = `建议刷新（当前最高仅 ${best.score} 分 · ${best.tier}）`;
+      headline = `建议刷新（当前最高仅 ${best.score} 分 · ${best.tier}${wrTag}）`;
       detail = `本轮三张卡对 ${champion.name} 均非核心质变，如还有刷新次数建议优先赌更契合的流派卡；若无刷新则选 #1「${best.augment.name}」。`;
     } else if (best.score >= 86) {
-      headline = `强烈建议直接拿「${best.augment.name}」（${best.score} 分 · ${best.tier}）`;
+      headline = `强烈建议直接拿「${best.augment.name}」（${best.score} 分 · ${best.tier}${wrTag}）`;
       detail = `属于 ${champion.name} 的顶级核心符文，无需消耗刷新次数；选完后记得点击「确认已选」自动刷新出装建议。`;
     } else {
       const gap = sorted[1] ? best.score - sorted[1].score : 10;
-      headline = `推荐首选「${best.augment.name}」（${best.score} 分 · ${best.tier}）`;
+      headline = `推荐首选「${best.augment.name}」（${best.score} 分 · ${best.tier}${wrTag}）`;
       detail =
         gap <= 3 && sorted[1]
           ? `与次选「${sorted[1].augment.name}」分差较小，可根据本局更缺输出还是保命二选一。`
@@ -476,7 +534,19 @@ export function rankAllAugmentsForChampion(
   champion: Champion,
   db: GameDatabase,
   options?: { rarity?: Augment['rarity'] | 'all'; pickedAugments?: Augment[] }
-): Array<{ augment: Augment; score: number; tier: PowerTier; synergyTags: string[]; reasons: string[] }> {
+): Array<{
+  augment: Augment;
+  score: number;
+  tier: PowerTier;
+  synergyTags: string[];
+  reasons: string[];
+  globalWinRate?: number;
+  globalGames?: number;
+  highWinRate?: number | null;
+  highGames?: number;
+  winRateDelta?: number;
+  lowSample?: boolean;
+}> {
   const rarityFilter = options?.rarity ?? 'all';
   const picked = options?.pickedAugments ?? [];
   return db.augments

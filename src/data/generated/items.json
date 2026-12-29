@@ -265,6 +265,26 @@
     "iconUrl": "https://ddragon.leagueoflegends.com/cdn/16.24.1/img/item/2525.png"
   },
   {
+    "id": "2526",
+    "name": "耳语头环",
+    "gold": 2250,
+    "plaintext": "海克斯大乱斗成装 (2250G)",
+    "tags": [
+      "Health",
+      "Mana",
+      "ManaRegen"
+    ],
+    "traits": [
+      "hp",
+      "mana",
+      "healShield",
+      "defensive"
+    ],
+    "isBoots": false,
+    "isStarter": false,
+    "iconUrl": "https://game.gtimg.cn/images/lol/act/img/item/2526.png"
+  },
+  {
     "id": "3003",
     "name": "大天使之杖",
     "gold": 2900,
@@ -2328,5 +2348,72 @@
     "isBoots": false,
     "isStarter": false,
     "iconUrl": "https://ddragon.leagueoflegends.com/cdn/16.24.1/img/item/8020.png"
+  },
+  {
+    "id": "123430",
+    "name": "毁坏仪式",
+    "gold": 3000,
+    "plaintext": "海克斯大乱斗成装 (3000G)",
+    "tags": [
+      "CriticalStrike",
+      "SpellDamage",
+      "CooldownReduction",
+      "NonbootsMovement"
+    ],
+    "traits": [
+      "ap",
+      "crit",
+      "abilityHaste",
+      "healShield",
+      "defensive"
+    ],
+    "isBoots": false,
+    "isStarter": false,
+    "iconUrl": "https://game.gtimg.cn/images/lol/act/img/item/123430.png"
+  },
+  {
+    "id": "124011",
+    "name": "花晓之剑",
+    "gold": 2350,
+    "plaintext": "海克斯大乱斗成装 (2350G)",
+    "tags": [
+      "Health",
+      "SpellDamage",
+      "CooldownReduction",
+      "OnHit",
+      "AbilityHaste"
+    ],
+    "traits": [
+      "ap",
+      "hp",
+      "abilityHaste",
+      "onHit",
+      "healShield",
+      "defensive"
+    ],
+    "isBoots": false,
+    "isStarter": false,
+    "iconUrl": "https://game.gtimg.cn/images/lol/act/img/item/124011.png"
+  },
+  {
+    "id": "126697",
+    "name": "狂妄",
+    "gold": 2950,
+    "plaintext": "海克斯大乱斗成装 (2950G)",
+    "tags": [
+      "Damage",
+      "Active",
+      "CooldownReduction",
+      "ArmorPenetration",
+      "AbilityHaste"
+    ],
+    "traits": [
+      "ad",
+      "abilityHaste",
+      "penetration"
+    ],
+    "isBoots": false,
+    "isStarter": false,
+    "iconUrl": "https://game.gtimg.cn/images/lol/act/img/item/126697.png"
   }
 ]

@@ -33,6 +33,24 @@ interface Props {
   onOpenLiveScout?: () => void;
 }
 
+function formatSampleCount(games?: number): string {
+  if (!games || games <= 0) return '--';
+  if (games >= 10000) return `${(games / 10000).toFixed(1)}万场`;
+  return `${games.toLocaleString('zh-CN')}场`;
+}
+
+function winRateTone(winRate: number): string {
+  if (winRate >= 51.8) return 'var(--emerald)';
+  if (winRate <= 48.2) return 'var(--coral)';
+  return 'var(--text-primary)';
+}
+
+function deltaTone(delta: number): string {
+  if (delta >= 0.5) return 'var(--emerald)';
+  if (delta <= -0.5) return 'var(--coral)';
+  return 'var(--text-secondary)';
+}
+
 export const LiveCompanionView: React.FC<Props> = ({
   state,
   db,
@@ -54,6 +72,11 @@ export const LiveCompanionView: React.FC<Props> = ({
         : liveMatch?.myChampionId ?? lastPostMatch?.championId;
     return id ? db.championByKey.get(id) ?? null : null;
   }, [connection.phase, champSelect, liveMatch, lastPostMatch, db]);
+
+  const myChampionGlobalStat = useMemo(
+    () => (myChampion ? db.getChampionGlobalStat(myChampion.key) : null),
+    [myChampion, db]
+  );
 
   const champSelectAdvice = useMemo(() => {
     if (!champSelect) return null;
@@ -252,7 +275,7 @@ export const LiveCompanionView: React.FC<Props> = ({
                       className="champ-avatar lg"
                     />
                     <div>
-                      <div className="row" style={{ gap: 8 }}>
+                      <div className="row-wrap" style={{ gap: 8 }}>
                         <span style={{ fontSize: 18, fontWeight: 800 }}>
                           {champSelectAdvice.myChampion.name}
                         </span>
@@ -260,36 +283,91 @@ export const LiveCompanionView: React.FC<Props> = ({
                         <span className="mono" style={{ fontSize: 13, color: 'var(--gold-bright)' }}>
                           {champSelectAdvice.rating} 分
                         </span>
+                        {champSelectAdvice.globalStat && (
+                          <span
+                            className="tag-chip"
+                            style={{
+                              fontFamily: 'var(--font-mono)',
+                              fontWeight: 700,
+                              color: winRateTone(champSelectAdvice.globalStat.winRate),
+                            }}
+                          >
+                            国服 {champSelectAdvice.globalStat.winRate.toFixed(1)}% · #
+                            {champSelectAdvice.globalStat.rank}
+                          </span>
+                        )}
                       </div>
                       <div style={{ fontSize: 12.5, color: 'var(--text-secondary)', marginTop: 4 }}>
                         {champSelectAdvice.myChampion.epithet} · 射程{' '}
                         <span className="mono">{champSelectAdvice.myChampion.attackRange}</span> ·{' '}
                         {champSelectAdvice.myChampion.isRanged ? '远程' : '近战'}
+                        {champSelectAdvice.globalStat && (
+                          <>
+                            {' '}
+                            · 登场率{' '}
+                            <span className="mono">
+                              {champSelectAdvice.globalStat.pickRate.toFixed(2)}%
+                            </span>
+                            {champSelectAdvice.globalStat.highWinRate !== null && (
+                              <>
+                                {' '}
+                                · 前5%胜率{' '}
+                                <span
+                                  className="mono"
+                                  style={{
+                                    color: winRateTone(champSelectAdvice.globalStat.highWinRate),
+                                    fontWeight: 700,
+                                  }}
+                                >
+                                  {champSelectAdvice.globalStat.highWinRate.toFixed(1)}%
+                                </span>
+                              </>
+                            )}
+                          </>
+                        )}
                       </div>
                     </div>
                   </div>
 
-                  <div className="row" style={{ gap: 10 }}>
-                    {champSelectAdvice.recommendedSpells.map((spell) => (
-                      <div
-                        key={spell.id}
-                        className="row"
-                        style={{
-                          background: 'var(--bg-inset)',
-                          padding: '6px 10px',
-                          borderRadius: 8,
-                          border: '1px solid var(--border-subtle)',
-                        }}
-                      >
-                        <SafeIcon src={spell.iconUrl} alt={spell.name} className="spell-icon" />
-                        <div>
-                          <div style={{ fontSize: 12.5, fontWeight: 700 }}>{spell.name}</div>
-                          <div className="mono" style={{ fontSize: 11, color: 'var(--text-muted)' }}>
-                            CD {spell.cooldown}s
+                  <div className="stack" style={{ gap: 5, alignItems: 'flex-end' }}>
+                    <div className="row" style={{ gap: 10 }}>
+                      {champSelectAdvice.recommendedSpells.map((spell) => (
+                        <div
+                          key={spell.id}
+                          className="row"
+                          style={{
+                            background: 'var(--bg-inset)',
+                            padding: '6px 10px',
+                            borderRadius: 8,
+                            border: '1px solid var(--border-subtle)',
+                          }}
+                        >
+                          <SafeIcon src={spell.iconUrl} alt={spell.name} className="spell-icon" />
+                          <div>
+                            <div style={{ fontSize: 12.5, fontWeight: 700 }}>{spell.name}</div>
+                            <div className="mono" style={{ fontSize: 11, color: 'var(--text-muted)' }}>
+                              CD {spell.cooldown}s
+                            </div>
                           </div>
                         </div>
+                      ))}
+                    </div>
+                    {champSelectAdvice.spellPairWinRate !== undefined && (
+                      <div className="mono" style={{ fontSize: 11, color: 'var(--text-muted)' }}>
+                        国服该技能组合胜率{' '}
+                        <span
+                          style={{
+                            color: winRateTone(champSelectAdvice.spellPairWinRate),
+                            fontWeight: 700,
+                          }}
+                        >
+                          {champSelectAdvice.spellPairWinRate.toFixed(1)}%
+                        </span>
+                        {champSelectAdvice.spellPairPickRate !== undefined
+                          ? ` · 选取 ${champSelectAdvice.spellPairPickRate.toFixed(1)}%`
+                          : ''}
                       </div>
-                    ))}
+                    )}
                   </div>
                 </div>
               )}
@@ -332,7 +410,7 @@ export const LiveCompanionView: React.FC<Props> = ({
             <div className="panel">
               <div className="panel-header">
                 <div className="panel-title">备战席换人推荐</div>
-                <span className="panel-subtitle">结合当前 5 人阵容短板实时评估</span>
+                <span className="panel-subtitle">结合国服海斗胜率与 5 人阵容短板实时评估</span>
               </div>
 
               <div className="stack" style={{ gap: 8 }}>
@@ -344,9 +422,22 @@ export const LiveCompanionView: React.FC<Props> = ({
                       className="champ-avatar"
                     />
                     <div style={{ flex: 1, minWidth: 0 }}>
-                      <div className="row" style={{ gap: 8 }}>
+                      <div className="row-wrap" style={{ gap: 8 }}>
                         <span style={{ fontWeight: 700, fontSize: 13.5 }}>{b.champion.name}</span>
                         <TierBadge tier={b.tier} />
+                        {b.globalWinRate !== undefined && (
+                          <span
+                            className="tag-chip"
+                            style={{
+                              fontFamily: 'var(--font-mono)',
+                              fontWeight: 700,
+                              color: winRateTone(b.globalWinRate),
+                            }}
+                          >
+                            国服 {b.globalWinRate.toFixed(1)}%
+                            {b.globalRank ? ` · #${b.globalRank}` : ''}
+                          </span>
+                        )}
                         {b.fillsGap && <span className="tag-chip good">补齐阵容短板</span>}
                       </div>
                       <div style={{ fontSize: 12, color: 'var(--text-secondary)', marginTop: 3 }}>
@@ -449,7 +540,7 @@ export const LiveCompanionView: React.FC<Props> = ({
               <div className="row" style={{ gap: 12 }}>
                 <SafeIcon src={myChampion.iconUrl} alt={myChampion.name} className="champ-avatar lg" />
                 <div>
-                  <div className="row" style={{ gap: 8 }}>
+                  <div className="row-wrap" style={{ gap: 8 }}>
                     <span style={{ fontSize: 18, fontWeight: 800 }}>{myChampion.name}</span>
                     <span className="tag-chip accent">Lv.{liveMatch.level}</span>
                     <span className="mono" style={{ fontSize: 13, color: 'var(--text-secondary)' }}>
@@ -458,6 +549,18 @@ export const LiveCompanionView: React.FC<Props> = ({
                     <span className="mono" style={{ fontSize: 12.5, color: 'var(--gold)' }}>
                       {liveMatch.gold}G
                     </span>
+                    {myChampionGlobalStat && (
+                      <span
+                        className="tag-chip"
+                        style={{
+                          fontFamily: 'var(--font-mono)',
+                          fontWeight: 700,
+                          color: winRateTone(myChampionGlobalStat.winRate),
+                        }}
+                      >
+                        国服 {myChampionGlobalStat.winRate.toFixed(1)}% · #{myChampionGlobalStat.rank}
+                      </span>
+                    )}
                   </div>
                   <div style={{ fontSize: 12.5, color: 'var(--text-secondary)', marginTop: 4 }}>
                     {augmentDecision.archetypeSummary}
@@ -511,7 +614,7 @@ export const LiveCompanionView: React.FC<Props> = ({
             <span className="mono panel-subtitle" style={{ flexShrink: 0 }}>
               {liveMatch.lastOcrAt
                 ? `识别于 ${new Date(liveMatch.lastOcrAt).toLocaleTimeString('zh-CN', { hour12: false })}`
-                : '离线引擎即时演算'}
+                : '国服全服胜率 + 离线规则即时演算'}
             </span>
           </div>
 
@@ -579,6 +682,41 @@ export const LiveCompanionView: React.FC<Props> = ({
                       </div>
                     </div>
                   </div>
+
+                  {rec.globalWinRate !== undefined && (
+                    <div className="stat-strip">
+                      <span className="stat-kv">
+                        <span className="stat-k">国服胜率</span>
+                        <span className="stat-v" style={{ color: winRateTone(rec.globalWinRate) }}>
+                          {rec.globalWinRate.toFixed(1)}%
+                        </span>
+                      </span>
+                      {rec.winRateDelta !== undefined && (
+                        <span className="stat-kv">
+                          <span className="stat-k">相对均线</span>
+                          <span className="stat-v" style={{ color: deltaTone(rec.winRateDelta) }}>
+                            {rec.winRateDelta >= 0 ? '+' : ''}
+                            {rec.winRateDelta.toFixed(1)}%
+                          </span>
+                        </span>
+                      )}
+                      {rec.highWinRate != null && (
+                        <span className="stat-kv">
+                          <span className="stat-k">前5%</span>
+                          <span className="stat-v" style={{ color: winRateTone(rec.highWinRate) }}>
+                            {rec.highWinRate.toFixed(1)}%
+                          </span>
+                        </span>
+                      )}
+                      <span className="stat-kv">
+                        <span className="stat-k">样本</span>
+                        <span className="stat-v" style={{ fontWeight: 600 }}>
+                          {formatSampleCount(rec.globalGames)}
+                          {rec.lowSample ? '·平滑' : ''}
+                        </span>
+                      </span>
+                    </div>
+                  )}
 
                   <div className="row-wrap" style={{ gap: 5 }}>
                     {rec.synergyTags.map((t) => (
@@ -690,6 +828,45 @@ export const LiveCompanionView: React.FC<Props> = ({
                   <span className="panel-subtitle">{buildRec.buildSummary}</span>
                 </div>
 
+                {buildRec.globalCoreBuilds && buildRec.globalCoreBuilds.length > 0 && (
+                  <div style={{ marginBottom: 12 }}>
+                    <div style={{ fontSize: 11.5, fontWeight: 700, color: 'var(--text-muted)', marginBottom: 6 }}>
+                      国服高胜率主流三件套参考
+                    </div>
+                    <div className="core-build-grid">
+                      {buildRec.globalCoreBuilds.map((cb, idx) => (
+                        <div key={idx} className="core-build-card">
+                          <div className="row" style={{ gap: 5 }}>
+                            <span className="mono" style={{ fontSize: 11, color: 'var(--text-muted)', width: 18 }}>
+                              #{idx + 1}
+                            </span>
+                            {cb.items.map((item) => (
+                              <SafeIcon
+                                key={item.id}
+                                src={item.iconUrl}
+                                alt={item.name}
+                                title={`${item.name} (${item.gold}G)`}
+                                className="item-icon sm"
+                              />
+                            ))}
+                          </div>
+                          <div style={{ textAlign: 'right', flexShrink: 0 }}>
+                            <div
+                              className="mono"
+                              style={{ fontSize: 12, fontWeight: 700, color: winRateTone(cb.winRate) }}
+                            >
+                              {cb.winRate.toFixed(1)}%
+                            </div>
+                            <div className="mono" style={{ fontSize: 10, color: 'var(--text-muted)' }}>
+                              选取 {cb.pickRate.toFixed(1)}%
+                            </div>
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                )}
+
                 <div className="row-wrap" style={{ marginBottom: 12, gap: 12 }}>
                   {buildRec.starter && (
                     <div className="row" style={{ background: 'var(--bg-inset)', padding: '6px 10px', borderRadius: 7 }}>
@@ -714,15 +891,27 @@ export const LiveCompanionView: React.FC<Props> = ({
                     <div style={{ fontSize: 12, fontWeight: 700, color: 'var(--gold-bright)' }}>
                       核心三件套
                     </div>
-                    {buildRec.coreItems.map(({ item, reason, forcedByAugment }) => (
+                    {buildRec.coreItems.map(({ item, reason, forcedByAugment, winRate }) => (
                       <div key={item.id} className="build-item-row">
                         <SafeIcon src={item.iconUrl} alt={item.name} className="item-icon" />
                         <div style={{ minWidth: 0 }}>
-                          <div className="row" style={{ gap: 6 }}>
+                          <div className="row-wrap" style={{ gap: 6 }}>
                             <span className="build-item-name">{item.name}</span>
                             <span className="mono" style={{ fontSize: 11, color: 'var(--text-muted)' }}>
                               {item.gold}G
                             </span>
+                            {winRate !== undefined && (
+                              <span
+                                className="mono"
+                                style={{
+                                  fontSize: 11,
+                                  fontWeight: 700,
+                                  color: winRateTone(winRate),
+                                }}
+                              >
+                                胜率 {winRate.toFixed(1)}%
+                              </span>
+                            )}
                             {forcedByAugment && (
                               <span className="tag-chip accent">海克斯联动</span>
                             )}
@@ -737,15 +926,27 @@ export const LiveCompanionView: React.FC<Props> = ({
                     <div style={{ fontSize: 12, fontWeight: 700, color: 'var(--teal)' }}>
                       针对敌方变阵备选
                     </div>
-                    {buildRec.situationalItems.map(({ item, reason }) => (
+                    {buildRec.situationalItems.map(({ item, reason, winRate }) => (
                       <div key={item.id} className="build-item-row">
                         <SafeIcon src={item.iconUrl} alt={item.name} className="item-icon" />
                         <div style={{ minWidth: 0 }}>
-                          <div className="row" style={{ gap: 6 }}>
+                          <div className="row-wrap" style={{ gap: 6 }}>
                             <span className="build-item-name">{item.name}</span>
                             <span className="mono" style={{ fontSize: 11, color: 'var(--text-muted)' }}>
                               {item.gold}G
                             </span>
+                            {winRate !== undefined && (
+                              <span
+                                className="mono"
+                                style={{
+                                  fontSize: 11,
+                                  fontWeight: 700,
+                                  color: winRateTone(winRate),
+                                }}
+                              >
+                                胜率 {winRate.toFixed(1)}%
+                              </span>
+                            )}
                           </div>
                           <div className="build-item-reason">{reason}</div>
                         </div>

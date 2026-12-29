@@ -132,7 +132,66 @@ export function recommendBuild(params: {
     }
   }
 
-  // Fill remaining core slots from curated archetype pools (all validated against Patch 16.24 db)
+  // Resolve real China server top-3 core 3-item builds for this champion
+  const rawGlobalBuilds = db.getCoreBuildsGlobal(champion.key);
+  const globalCoreBuilds = rawGlobalBuilds
+    .map((b) => ({
+      items: b.items
+        .map((id) => db.itemById.get(id))
+        .filter((it): it is GameItem => Boolean(it)),
+      winRate: b.winRate,
+      pickRate: b.pickRate,
+      games: b.games,
+    }))
+    .filter((b) => b.items.length >= 2);
+
+  const attachItemStat = (
+    item: GameItem,
+    reason: string,
+    forcedByAugment?: string
+  ) => {
+    const st = db.getItemGlobalStat(champion.key, item.id);
+    return {
+      item,
+      reason,
+      forcedByAugment,
+      winRate: st?.winRate,
+      pickRate: st?.pickRate,
+      games: st?.games,
+    };
+  };
+
+  // Fill remaining core slots from #1 China server Mayhem core build first!
+  if (globalCoreBuilds.length > 0 && coreItems.length < 3) {
+    const primaryBuild = globalCoreBuilds[0];
+    for (const item of primaryBuild.items) {
+      if (coreItems.length >= 3) break;
+      if (usedIds.has(item.id)) continue;
+      usedIds.add(item.id);
+      const st = db.getItemGlobalStat(champion.key, item.id);
+      const statNote = st
+        ? `国服热门核心（单件胜率 ${st.winRate.toFixed(1)}% · 持有率 ${st.pickRate.toFixed(1)}%）`
+        : `国服高分段主流三件套核心（套装胜率 ${primaryBuild.winRate.toFixed(1)}%）`;
+      coreItems.push(attachItemStat(item, statNote));
+    }
+  }
+
+  // Enrich already-pushed augment-forced core items with global single-item stats
+  for (let i = 0; i < coreItems.length; i++) {
+    if (coreItems[i].winRate === undefined) {
+      const st = db.getItemGlobalStat(champion.key, coreItems[i].item.id);
+      if (st) {
+        coreItems[i] = {
+          ...coreItems[i],
+          winRate: st.winRate,
+          pickRate: st.pickRate,
+          games: st.games,
+        };
+      }
+    }
+  }
+
+  // Fill any remaining core slots from curated archetype pools (all validated against Patch 16.24 db)
   let archetypePool: Array<{ ids: string[]; reason: string }> = [];
 
   if (champion.damageType === 'ap') {
@@ -185,7 +244,7 @@ export function recommendBuild(params: {
     const item = pickItemByIds(db, entry.ids.filter((id) => !usedIds.has(id)));
     if (item) {
       usedIds.add(item.id);
-      coreItems.push({ item, reason: entry.reason });
+      coreItems.push(attachItemStat(item, entry.reason));
     }
   }
 
@@ -199,7 +258,7 @@ export function recommendBuild(params: {
     );
     for (const item of extra) {
       usedIds.add(item.id);
-      coreItems.push({ item, reason: '契合当前英雄核心属性的常规大件。' });
+      coreItems.push(attachItemStat(item, '契合当前英雄核心属性的常规大件。'));
     }
   }
 
@@ -210,7 +269,7 @@ export function recommendBuild(params: {
     const item = pickItemByIds(db, ids.filter((id) => !usedIds.has(id)));
     if (item) {
       usedIds.add(item.id);
-      situationalItems.push({ item, reason });
+      situationalItems.push(attachItemStat(item, reason));
     }
   };
 
@@ -272,9 +331,13 @@ export function recommendBuild(params: {
       .map((c) => c.forcedByAugment)
       .filter(Boolean)
       .join('、');
-    summaryParts.push(`已围绕海克斯「${augNames}」动态调整核心出装顺序`);
+    summaryParts.push(`已围绕海克斯「${augNames}」动态调整国服高胜率核心顺序`);
   } else if (hasAdToAp) {
     summaryParts.push('已触发「物理转魔法」思路，可优先兼顾高属性装');
+  } else if (globalCoreBuilds.length > 0) {
+    summaryParts.push(
+      `基于国服 ${db.globalStatsMeta?.patch || db.meta.patch} 高分段三件套（首选胜率 ${globalCoreBuilds[0].winRate.toFixed(1)}%）`
+    );
   } else {
     summaryParts.push(`${champion.name} 常规海克斯大乱斗强势出装路线`);
   }
@@ -286,6 +349,7 @@ export function recommendBuild(params: {
     boots,
     coreItems,
     situationalItems,
+    globalCoreBuilds,
     buildSummary: `${summaryParts.join('；')}。`,
   };
 }

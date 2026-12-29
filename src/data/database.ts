@@ -3,16 +3,25 @@ import championsJson from './generated/champions.json';
 import itemsJson from './generated/items.json';
 import summonersJson from './generated/summoners.json';
 import metaJson from './generated/meta.json';
+import globalStatsJson from './generated/globalStats.json';
 import type {
   Augment,
+  AugmentGlobalStat,
   Champion,
+  ChampionGlobalStat,
+  CoreBuildGlobalStat,
   GameDataMeta,
   GameItem,
+  GlobalStatsMeta,
+  ItemGlobalStat,
+  RawGlobalStatsDataset,
+  SpellPairGlobalStat,
   SummonerSpell,
 } from '../types/game';
 
 export interface GameDatabase {
   meta: GameDataMeta;
+  globalStatsMeta: GlobalStatsMeta | null;
   augments: Augment[];
   champions: Champion[];
   items: GameItem[];
@@ -25,7 +34,14 @@ export interface GameDatabase {
   itemById: Map<string, GameItem>;
   summonerByShortKey: Map<string, SummonerSpell>;
   summonerByKey: Map<number, SummonerSpell>;
+  getChampionGlobalStat: (champKey: number) => ChampionGlobalStat | null;
+  getAugmentGlobalStat: (champKey: number, augmentId: number) => AugmentGlobalStat | null;
+  getCoreBuildsGlobal: (champKey: number) => CoreBuildGlobalStat[];
+  getItemGlobalStat: (champKey: number, itemId: string) => ItemGlobalStat | null;
+  getTopSpellsGlobal: (champKey: number) => SpellPairGlobalStat[];
 }
+
+const SMOOTH_K = 300;
 
 export function createDatabase(data: {
   meta: GameDataMeta;
@@ -33,6 +49,7 @@ export function createDatabase(data: {
   champions: Champion[];
   items: GameItem[];
   summoners: SummonerSpell[];
+  globalStats?: RawGlobalStatsDataset;
 }): GameDatabase {
   const augmentById = new Map<number, Augment>();
   const augmentByApiName = new Map<string, Augment>();
@@ -62,8 +79,81 @@ export function createDatabase(data: {
     summonerByKey.set(spell.key, spell);
   }
 
+  const gs = data.globalStats;
+
+  const getChampionGlobalStat = (champKey: number): ChampionGlobalStat | null => {
+    const raw = gs?.champions?.[String(champKey)];
+    if (!raw) return null;
+    return {
+      winRate: raw.w,
+      pickRate: raw.p,
+      games: raw.g,
+      rank: raw.r,
+      highWinRate: raw.hw,
+      highGames: raw.hg,
+      highRank: raw.hr,
+    };
+  };
+
+  const getAugmentGlobalStat = (champKey: number, augmentId: number): AugmentGlobalStat | null => {
+    const tuple = gs?.heroAugments?.[String(champKey)]?.[String(augmentId)];
+    if (!tuple) return null;
+    const [winRate, games, highWinRate, highGames] = tuple;
+    const champBase = gs?.champions?.[String(champKey)]?.w ?? 50;
+    const winsEst = (winRate / 100) * games;
+    const smoothed = ((winsEst + (champBase / 100) * SMOOTH_K) / (games + SMOOTH_K)) * 100;
+    const smoothedWinRate = Math.round(smoothed * 100) / 100;
+    const winRateDelta = Math.round((smoothedWinRate - champBase) * 100) / 100;
+    return {
+      winRate,
+      smoothedWinRate,
+      winRateDelta,
+      games,
+      highWinRate,
+      highGames,
+      lowSample: games < 300,
+    };
+  };
+
+  const getCoreBuildsGlobal = (champKey: number): CoreBuildGlobalStat[] => {
+    const raw = gs?.coreBuilds?.[String(champKey)];
+    if (!Array.isArray(raw)) return [];
+    return raw.map((b) => ({
+      items: b.items,
+      winRate: b.w,
+      pickRate: b.p,
+      games: b.g,
+    }));
+  };
+
+  const getItemGlobalStat = (champKey: number, itemId: string): ItemGlobalStat | null => {
+    const tuple = gs?.heroItems?.[String(champKey)]?.[String(itemId)];
+    if (!tuple) return null;
+    return {
+      winRate: tuple[0],
+      pickRate: tuple[1],
+      games: tuple[2],
+    };
+  };
+
+  const getTopSpellsGlobal = (champKey: number): SpellPairGlobalStat[] => {
+    const raw = gs?.heroSpells?.[String(champKey)];
+    if (!Array.isArray(raw)) return [];
+    return raw.map((sp) => ({
+      spells: sp.s,
+      winRate: sp.w,
+      pickRate: sp.p,
+      games: sp.g,
+    }));
+  };
+
   return {
-    ...data,
+    meta: data.meta,
+    globalStatsMeta: gs?.meta ?? null,
+    augments: data.augments,
+    champions: data.champions,
+    items: data.items,
+    summoners: data.summoners,
     augmentById,
     augmentByApiName,
     augmentByName,
@@ -72,6 +162,11 @@ export function createDatabase(data: {
     itemById,
     summonerByShortKey,
     summonerByKey,
+    getChampionGlobalStat,
+    getAugmentGlobalStat,
+    getCoreBuildsGlobal,
+    getItemGlobalStat,
+    getTopSpellsGlobal,
   };
 }
 
@@ -81,4 +176,5 @@ export const defaultDatabase: GameDatabase = createDatabase({
   champions: championsJson as Champion[],
   items: itemsJson as GameItem[],
   summoners: summonersJson as SummonerSpell[],
+  globalStats: globalStatsJson as unknown as RawGlobalStatsDataset,
 });

@@ -399,6 +399,67 @@ describe('Editorial Match Analytics & Career Report Engine', () => {
   });
 });
 
+describe('China ARAM Mayhem Global Win-Rate Stats Integration (aramhex-data)', () => {
+  it('loads 64M+ valid China server matches, Mayhem-exclusive items, and Bayesian-smoothed lookups', () => {
+    expect(defaultDatabase.globalStatsMeta).not.toBeNull();
+    expect(defaultDatabase.globalStatsMeta!.validMatches).toBeGreaterThan(50_000_000);
+    expect(defaultDatabase.globalStatsMeta!.license).toBe('CC BY-NC 4.0');
+
+    // Jinx (222) champion global stats & rank
+    const jinxStat = defaultDatabase.getChampionGlobalStat(222);
+    expect(jinxStat).not.toBeNull();
+    expect(jinxStat!.winRate).toBeGreaterThan(40);
+    expect(jinxStat!.winRate).toBeLessThan(65);
+    expect(jinxStat!.games).toBeGreaterThan(100_000);
+    expect(jinxStat!.rank).toBeGreaterThanOrEqual(1);
+    expect(jinxStat!.rank).toBeLessThanOrEqual(defaultDatabase.champions.length);
+
+    // Champion x Augment empirical stats + Bayesian smoothing
+    const scopier = defaultDatabase.augments.find((a) => a.apiName === 'ARAM_ScopierWeapons')!;
+    const augStat = defaultDatabase.getAugmentGlobalStat(222, scopier.id);
+    expect(augStat).not.toBeNull();
+    expect(augStat!.games).toBeGreaterThan(1000);
+    expect(Number.isFinite(augStat!.smoothedWinRate)).toBe(true);
+    expect(Number.isFinite(augStat!.winRateDelta)).toBe(true);
+
+    // Mayhem-exclusive item 123430 (毁坏仪式) merged into offline item database
+    const mayhemItem = defaultDatabase.itemById.get('123430');
+    expect(mayhemItem).toBeDefined();
+    expect(mayhemItem!.name).toBe('毁坏仪式');
+
+    // Core builds resolve cleanly for Jinx & Yasuo
+    const jinxBuilds = defaultDatabase.getCoreBuildsGlobal(222);
+    expect(jinxBuilds.length).toBeGreaterThanOrEqual(1);
+    expect(jinxBuilds[0].items.length).toBe(3);
+    expect(jinxBuilds[0].winRate).toBeGreaterThan(40);
+
+    // Engines populate real global stats fields end-to-end
+    const jinx = defaultDatabase.championById.get('Jinx')!;
+    const evalRes = evaluateAugmentChoices({
+      champion: jinx,
+      offeredAugments: [scopier],
+      pickedAugments: [],
+      db: defaultDatabase,
+    });
+    expect(evalRes.recommendations[0].globalWinRate).toBeDefined();
+    expect(evalRes.recommendations[0].globalGames).toBeGreaterThan(1000);
+
+    const buildRes = recommendBuild({
+      champion: jinx,
+      pickedAugments: [],
+      db: defaultDatabase,
+    });
+    expect(buildRes.globalCoreBuilds && buildRes.globalCoreBuilds.length).toBeGreaterThanOrEqual(1);
+    expect(buildRes.coreItems[0].winRate).toBeGreaterThan(40);
+
+    const simCs = createSimulatorChampSelect(defaultDatabase);
+    const csAdvice = evaluateChampSelect(simCs, defaultDatabase);
+    expect(csAdvice.globalStat).not.toBeNull();
+    expect(csAdvice.spellPairWinRate).toBeGreaterThan(40);
+    expect(csAdvice.benchSuggestions[0].globalWinRate).toBeGreaterThan(35);
+  });
+});
+
 describe('Windows PowerShell 5.1 WinRT OCR Script Safety', () => {
   it('contains only pure 7-bit ASCII characters so GBK/CP936 Windows PowerShell never misparses strings', async () => {
     const fs = await import('node:fs/promises');

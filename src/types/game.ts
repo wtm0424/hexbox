@@ -73,6 +73,74 @@ export interface GameDataMeta {
   championCount: number;
   itemCount: number;
   mayhemQueueIds: number[];
+  globalStatsPatch?: string;
+  globalStatsMatches?: number;
+  globalStatsSnapshotAt?: string;
+  globalStatsSource?: string;
+}
+
+export interface GlobalStatsMeta {
+  source: string;
+  repoUrl: string;
+  license: string;
+  patch: string;
+  seq: number;
+  snapshotAt: string;
+  validMatches: number;
+  collectedMatches: number;
+  regions: string[];
+}
+
+export interface ChampionGlobalStat {
+  winRate: number; // % e.g. 52.34
+  pickRate: number; // % e.g. 1.25
+  games: number;
+  rank: number;
+  highWinRate: number | null;
+  highGames: number;
+  highRank: number | null;
+}
+
+export interface AugmentGlobalStat {
+  winRate: number; // raw %
+  smoothedWinRate: number; // Bayesian-smoothed % (k=300)
+  winRateDelta: number; // smoothedWinRate - champion baseline winRate
+  games: number;
+  highWinRate: number | null;
+  highGames: number;
+  lowSample: boolean;
+}
+
+export interface CoreBuildGlobalStat {
+  items: string[];
+  winRate: number; // %
+  pickRate: number; // %
+  games: number;
+}
+
+export interface ItemGlobalStat {
+  winRate: number; // %
+  pickRate: number; // %
+  games: number;
+}
+
+export interface SpellPairGlobalStat {
+  spells: [number, number];
+  winRate: number; // %
+  pickRate: number; // %
+  games: number;
+}
+
+export interface RawGlobalStatsDataset {
+  meta: GlobalStatsMeta;
+  champions: Record<
+    string,
+    { w: number; p: number; g: number; r: number; hw: number | null; hg: number; hr: number | null }
+  >;
+  heroAugments: Record<string, Record<string, [number, number, number | null, number]>>;
+  coreBuilds: Record<string, Array<{ items: string[]; w: number; p: number; g: number }>>;
+  heroItems: Record<string, Record<string, [number, number, number]>>;
+  heroSpells: Record<string, Array<{ s: [number, number]; w: number; p: number; g: number }>>;
 }
 
 export interface TeammateProfile {
@@ -159,6 +227,12 @@ export interface AugmentRecommendation {
   reasons: string[];
   linkedItem?: GameItem;
   confidence?: number;
+  globalWinRate?: number;
+  globalGames?: number;
+  highWinRate?: number | null;
+  highGames?: number;
+  winRateDelta?: number;
+  lowSample?: boolean;
 }
 
 export interface AugmentDecisionResult {
@@ -177,14 +251,21 @@ export interface BenchSuggestion {
   tier: PowerTier;
   reason: string;
   fillsGap: boolean;
+  globalWinRate?: number;
+  globalPickRate?: number;
+  globalRank?: number;
+  highWinRate?: number | null;
 }
 
 export interface ChampSelectAdvice {
   myChampion: Champion | null;
   rating: number;
   tier: PowerTier;
+  globalStat?: ChampionGlobalStat | null;
   recommendedSpells: SummonerSpell[];
   spellReason: string;
+  spellPairWinRate?: number;
+  spellPairPickRate?: number;
   compSummary: {
     adCount: number;
     apCount: number;
@@ -198,8 +279,27 @@ export interface ChampSelectAdvice {
 export interface BuildRecommendation {
   starter: GameItem | null;
   boots: GameItem;
-  coreItems: Array<{ item: GameItem; reason: string; forcedByAugment?: string }>;
-  situationalItems: Array<{ item: GameItem; reason: string }>;
+  coreItems: Array<{
+    item: GameItem;
+    reason: string;
+    forcedByAugment?: string;
+    winRate?: number;
+    pickRate?: number;
+    games?: number;
+  }>;
+  situationalItems: Array<{
+    item: GameItem;
+    reason: string;
+    winRate?: number;
+    pickRate?: number;
+    games?: number;
+  }>;
+  globalCoreBuilds?: Array<{
+    items: GameItem[];
+    winRate: number;
+    pickRate: number;
+    games: number;
+  }>;
   buildSummary: string;
 }
 
