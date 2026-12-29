@@ -1,4 +1,5 @@
 import { defaultDatabase } from '../data/database';
+import { ensureCalibrationSlots4 } from '../engine/calibration';
 import { normalizeHorseRules } from '../engine/horseEngine';
 import {
   createDefaultSettings,
@@ -36,6 +37,8 @@ function createWebFallbackBridge(): HexPilotAPI {
     const saved = localStorage.getItem(SETTINGS_KEY);
     if (saved) {
       const parsed = JSON.parse(saved) as Partial<AppSettings>;
+      const baseCal =
+        parsed.calibration?.slots?.length === 3 ? parsed.calibration : settings.calibration;
       settings = {
         ...settings,
         ...parsed,
@@ -44,7 +47,11 @@ function createWebFallbackBridge(): HexPilotAPI {
           ...(parsed.horseChat || {}),
         },
         horseRules: normalizeHorseRules(parsed.horseRules),
-        calibration: parsed.calibration?.slots?.length === 3 ? parsed.calibration : settings.calibration,
+        calibration: {
+          ...baseCal,
+          slots4: ensureCalibrationSlots4(baseCal),
+          layoutMode: baseCal.layoutMode || 'auto',
+        },
       };
     }
   } catch {
@@ -86,6 +93,11 @@ function createWebFallbackBridge(): HexPilotAPI {
       ...settings,
       horseChat: { ...settings.horseChat },
       horseRules: normalizeHorseRules(settings.horseRules),
+      calibration: {
+        ...settings.calibration,
+        slots4: ensureCalibrationSlots4(settings.calibration),
+        layoutMode: settings.calibration.layoutMode || 'auto',
+      },
     },
   });
 
@@ -108,6 +120,7 @@ function createWebFallbackBridge(): HexPilotAPI {
       return () => statsListeners.delete(cb);
     },
     async updateSettings(partial) {
+      const nextCal = partial.calibration ?? settings.calibration;
       settings = {
         ...settings,
         ...partial,
@@ -117,7 +130,11 @@ function createWebFallbackBridge(): HexPilotAPI {
         horseRules: partial.horseRules
           ? normalizeHorseRules(partial.horseRules)
           : normalizeHorseRules(settings.horseRules),
-        calibration: partial.calibration ?? settings.calibration,
+        calibration: {
+          ...nextCal,
+          slots4: ensureCalibrationSlots4(nextCal),
+          layoutMode: nextCal.layoutMode || 'auto',
+        },
       };
       if (settings.strictReadOnlyMode) {
         settings.autoScanEnabled = false;
@@ -203,23 +220,29 @@ function createWebFallbackBridge(): HexPilotAPI {
         error: '网页预览模式无法直接截屏，请使用下方模拟底图或上传任意游戏截图进行框选校准；打包为 Windows 桌面端后支持一键截取当前游戏画面。',
       };
     },
-    async triggerOcrScan(_overrideSlots?: [NormalizedRect, NormalizedRect, NormalizedRect]): Promise<OcrScanResponse> {
-      // Simulate picking 3 realistic same-rarity augments from official Patch 16.24 pool
+    async triggerOcrScan(overrideSlots?: NormalizedRect[]): Promise<OcrScanResponse> {
+      const targetCount: 3 | 4 =
+        overrideSlots?.length === 4 ||
+        settings.calibration.layoutMode === 4 ||
+        simLiveMatch.offeredAugmentIds.length === 4
+          ? 4
+          : 3;
       const rarities: Array<'silver' | 'gold' | 'prismatic'> = ['silver', 'gold', 'prismatic'];
       const chosenRarity = rarities[Math.floor(Math.random() * rarities.length)];
       const pool = defaultDatabase.augments.filter(
         (a) => a.rarity === chosenRarity && !simLiveMatch.pickedAugmentIds.includes(a.id)
       );
-      const shuffled = [...pool].sort(() => Math.random() - 0.5).slice(0, 3);
+      const shuffled = [...pool].sort(() => Math.random() - 0.5).slice(0, targetCount);
       simLiveMatch.offeredAugmentIds = shuffled.map((a) => a.id);
       simLiveMatch.lastOcrRawTexts = shuffled.map((a) => a.name);
-      simLiveMatch.lastOcrConfidences = [0.98, 0.95, 0.97];
+      simLiveMatch.lastOcrConfidences = shuffled.map((_, idx) => Number((0.98 - idx * 0.015).toFixed(3)));
       simLiveMatch.lastOcrAt = new Date().toISOString();
       emit();
       return {
         ok: true,
         elapsedMs: 112,
         engine: 'simulator',
+        detectedLayout: targetCount,
         slots: shuffled.map((aug, idx) => ({
           slotIndex: idx,
           rawText: aug.name,

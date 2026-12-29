@@ -1,6 +1,13 @@
 import React, { useState } from 'react';
 import { Check, X } from 'lucide-react';
-import type { HexPilotAPI, HexPilotStateSnapshot, NormalizedRect } from '../types/game';
+import { ensureCalibrationSlots4 } from '../engine/calibration';
+import type {
+  CalibrationSlots3,
+  CalibrationSlots4,
+  HexPilotAPI,
+  HexPilotStateSnapshot,
+  NormalizedRect,
+} from '../types/game';
 import { CalibrationCanvas } from './CalibrationCanvas';
 
 interface Props {
@@ -9,9 +16,19 @@ interface Props {
 }
 
 export const FullscreenCalibration: React.FC<Props> = ({ state, bridge }) => {
-  const [slots, setSlots] = useState<[NormalizedRect, NormalizedRect, NormalizedRect]>(
-    state.settings.calibration.slots
+  const [activeLayout, setActiveLayout] = useState<3 | 4>(3);
+  const [slots3, setSlots3] = useState<CalibrationSlots3>(state.settings.calibration.slots);
+  const [slots4, setSlots4] = useState<CalibrationSlots4>(() =>
+    ensureCalibrationSlots4(state.settings.calibration)
   );
+
+  const handleSlotsChange = (next: NormalizedRect[]) => {
+    if (activeLayout === 4 && next.length === 4) {
+      setSlots4(next as CalibrationSlots4);
+    } else if (activeLayout === 3 && next.length === 3) {
+      setSlots3(next as CalibrationSlots3);
+    }
+  };
 
   const handleSave = async () => {
     await bridge.updateSettings({
@@ -19,7 +36,9 @@ export const FullscreenCalibration: React.FC<Props> = ({ state, bridge }) => {
         presetName: `全屏真机校准 (${window.screen.width}×${window.screen.height})`,
         referenceWidth: window.screen.width,
         referenceHeight: window.screen.height,
-        slots,
+        slots: slots3,
+        slots4,
+        layoutMode: state.settings.calibration.layoutMode || 'auto',
       },
     });
     await bridge.closeCalibrationOverlay();
@@ -30,11 +49,27 @@ export const FullscreenCalibration: React.FC<Props> = ({ state, bridge }) => {
       <div className="fullscreen-calib-toolbar">
         <div>
           <div style={{ fontSize: 13.5, fontWeight: 700, color: 'var(--gold-bright)' }}>
-            全屏可视化校准模式
+            全屏可视化校准模式（支持三选一 / 音乐大师四选一）
           </div>
           <div style={{ fontSize: 11.5, color: 'var(--text-secondary)' }}>
-            将 3 个金色框分别拖动对准游戏画面中三张海克斯符文的中文标题行，完成后点击保存
+            将 {activeLayout} 个金色框分别拖动对准游戏画面中海克斯符文的中文标题行，可切换校准两套布局后一并保存
           </div>
+        </div>
+        <div className="segmented" aria-label="切换校准布局">
+          <button
+            type="button"
+            className={activeLayout === 3 ? 'active' : ''}
+            onClick={() => setActiveLayout(3)}
+          >
+            常规 3 卡
+          </button>
+          <button
+            type="button"
+            className={activeLayout === 4 ? 'active' : ''}
+            onClick={() => setActiveLayout(4)}
+          >
+            音乐大师 4 卡
+          </button>
         </div>
         <button className="btn btn-primary btn-sm" onClick={handleSave}>
           <Check size={14} />
@@ -50,11 +85,11 @@ export const FullscreenCalibration: React.FC<Props> = ({ state, bridge }) => {
       </div>
 
       <CalibrationCanvas
-        slots={slots}
+        slots={activeLayout === 4 ? slots4 : slots3}
         referenceWidth={window.screen.width || 1920}
         referenceHeight={window.screen.height || 1080}
         fullscreen
-        onChange={setSlots}
+        onChange={handleSlotsChange}
       />
     </div>
   );

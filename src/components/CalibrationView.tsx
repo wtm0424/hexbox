@@ -23,6 +23,7 @@ import {
 import type { GameDatabase } from '../data/database';
 import {
   computePresetCalibration,
+  ensureCalibrationSlots4,
   normalizedToPixels,
   RESOLUTION_PRESETS,
 } from '../engine/calibration';
@@ -36,6 +37,8 @@ import { matchAugmentFromOcrText } from '../engine/ocrMatcher';
 import { createDefaultSettings, createDemoLiveScout } from '../engine/simulator';
 import type {
   AppSettings,
+  CalibrationSlots3,
+  CalibrationSlots4,
   ConnectionStatus,
   HexPilotAPI,
   HorseTierRuleConfig,
@@ -70,6 +73,7 @@ export const CalibrationView: React.FC<Props> = ({
 }) => {
   const fileInputRef = useRef<HTMLInputElement>(null);
   const [activeSubTab, setActiveSubTab] = useState<SettingsSubTab>(initialSubTab);
+  const [calibLayout, setCalibLayout] = useState<3 | 4>(3);
   const [bgImage, setBgImage] = useState<string | null>(null);
   const [ocrTestInput, setOcrTestInput] = useState('更方用的描准镜');
   const [customW, setCustomW] = useState(String(settings.calibration.referenceWidth));
@@ -180,24 +184,45 @@ export const CalibrationView: React.FC<Props> = ({
     });
   };
 
-  const handleSlotsChange = async (
-    nextSlots: [NormalizedRect, NormalizedRect, NormalizedRect]
-  ) => {
-    await bridge.updateSettings({
-      calibration: {
-        ...settings.calibration,
-        presetName: '自定义框选',
-        slots: nextSlots,
-      },
-    });
+  const activeSlots4 = useMemo(
+    () => ensureCalibrationSlots4(settings.calibration),
+    [settings.calibration]
+  );
+
+  const activeCalibSlots: NormalizedRect[] =
+    calibLayout === 4 ? activeSlots4 : settings.calibration.slots;
+
+  const handleSlotsChange = async (nextSlots: NormalizedRect[]) => {
+    if (calibLayout === 4 && nextSlots.length === 4) {
+      await bridge.updateSettings({
+        calibration: {
+          ...settings.calibration,
+          presetName: '自定义框选',
+          slots4: nextSlots as CalibrationSlots4,
+        },
+      });
+    } else if (calibLayout === 3 && nextSlots.length === 3) {
+      await bridge.updateSettings({
+        calibration: {
+          ...settings.calibration,
+          presetName: '自定义框选',
+          slots: nextSlots as CalibrationSlots3,
+        },
+      });
+    }
   };
 
   const applyPreset = async (w: number, h: number, label: string) => {
-    const next = computePresetCalibration(w, h, label);
+    const next = computePresetCalibration(
+      w,
+      h,
+      label,
+      settings.calibration.layoutMode || 'auto'
+    );
     setCustomW(String(w));
     setCustomH(String(h));
     await bridge.updateSettings({ calibration: next });
-    onShowToast(`已应用 ${label} 预设识别框`);
+    onShowToast(`已应用 ${label} 预设识别框（同步更新 3 卡 & 4 卡布局）`);
   };
 
   const handleUploadScreenshot = (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -212,13 +237,14 @@ export const CalibrationView: React.FC<Props> = ({
         const autoCal = computePresetCalibration(
           img.naturalWidth,
           img.naturalHeight,
-          `截图自适应 (${img.naturalWidth}×${img.naturalHeight})`
+          `截图自适应 (${img.naturalWidth}×${img.naturalHeight})`,
+          settings.calibration.layoutMode || 'auto'
         );
         setCustomW(String(img.naturalWidth));
         setCustomH(String(img.naturalHeight));
         await bridge.updateSettings({ calibration: autoCal });
         onShowToast(
-          `已导入 ${img.naturalWidth}×${img.naturalHeight} 游戏截图，可直接拖动三个金框对准卡片标题`
+          `已导入 ${img.naturalWidth}×${img.naturalHeight} 游戏截图，可切换 3 卡 / 4 卡拖动金框对准卡片标题`
         );
       };
       img.src = dataUrl;
@@ -1013,10 +1039,10 @@ export const CalibrationView: React.FC<Props> = ({
               <div>
                 <div className="panel-title">
                   <Crosshair size={16} color="var(--gold-bright)" />
-                  可视化三选一卡片区域校准（全分辨率自适应）
+                  可视化三选一 / 四选一卡片区域校准（全分辨率自适应）
                 </div>
                 <div className="panel-subtitle" style={{ marginTop: 3 }}>
-                  拖动金色识别框居中对准游戏内 3 张海克斯符文的「中文标题行」，拖动右下角白点缩放；坐标以百分比保存，支持任意屏幕分辨率。
+                  同时内置「常规 3 卡」与海克斯 4.0「音乐大师 4 卡」两套坐标；拖动金色框对准符文中文标题行，拖动右下角白点缩放，局内按快捷键自动判别布局。
                 </div>
               </div>
 
@@ -1048,6 +1074,73 @@ export const CalibrationView: React.FC<Props> = ({
                     全屏覆盖真机校准
                   </button>
                 )}
+              </div>
+            </div>
+
+            {/* 3-Card / 4-Card Calibration Switcher & Auto-Detection Mode */}
+            <div
+              className="row-wrap"
+              style={{
+                justifyContent: 'space-between',
+                gap: 10,
+                padding: '9px 12px',
+                borderRadius: 8,
+                background: 'var(--bg-inset)',
+                border: '1px solid var(--border-subtle)',
+                marginBottom: 12,
+              }}
+            >
+              <div className="row-wrap" style={{ gap: 8 }}>
+                <span style={{ fontSize: 12, fontWeight: 700, color: 'var(--text-secondary)' }}>
+                  正在校准布局：
+                </span>
+                <div className="segmented" aria-label="选择要微调的卡片数量布局">
+                  <button
+                    type="button"
+                    className={calibLayout === 3 ? 'active' : ''}
+                    onClick={() => setCalibLayout(3)}
+                  >
+                    常规 3 卡槽（三选一）
+                  </button>
+                  <button
+                    type="button"
+                    className={calibLayout === 4 ? 'active' : ''}
+                    onClick={() => setCalibLayout(4)}
+                  >
+                    音乐大师 4 卡槽（四选一）
+                  </button>
+                </div>
+              </div>
+
+              <div className="row-wrap" style={{ gap: 8 }}>
+                <span style={{ fontSize: 12, fontWeight: 700, color: 'var(--text-secondary)' }}>
+                  局内识别模式：
+                </span>
+                <div className="segmented" aria-label="局内三四选一识别模式">
+                  {(
+                    [
+                      ['auto', '自动判别 3/4 卡 (推荐)'],
+                      [3, '仅扫 3 卡'],
+                      [4, '仅扫 4 卡'],
+                    ] as const
+                  ).map(([mode, label]) => (
+                    <button
+                      key={String(mode)}
+                      type="button"
+                      className={(settings.calibration.layoutMode || 'auto') === mode ? 'active' : ''}
+                      onClick={() =>
+                        void bridge.updateSettings({
+                          calibration: {
+                            ...settings.calibration,
+                            layoutMode: mode,
+                          },
+                        })
+                      }
+                    >
+                      {label}
+                    </button>
+                  ))}
+                </div>
               </div>
             </div>
 
@@ -1100,7 +1193,7 @@ export const CalibrationView: React.FC<Props> = ({
             </div>
 
             <CalibrationCanvas
-              slots={settings.calibration.slots}
+              slots={activeCalibSlots}
               referenceWidth={settings.calibration.referenceWidth}
               referenceHeight={settings.calibration.referenceHeight}
               backgroundImageUrl={bgImage}
@@ -1108,8 +1201,8 @@ export const CalibrationView: React.FC<Props> = ({
             />
 
             {/* Coordinate Readout */}
-            <div className="grid-3" style={{ marginTop: 12 }}>
-              {settings.calibration.slots.map((rect, idx) => {
+            <div className={calibLayout === 4 ? 'grid-4' : 'grid-3'} style={{ marginTop: 12 }}>
+              {activeCalibSlots.map((rect, idx) => {
                 const px = normalizedToPixels(
                   rect,
                   settings.calibration.referenceWidth,
@@ -1122,7 +1215,7 @@ export const CalibrationView: React.FC<Props> = ({
                     style={{ justifyContent: 'space-between' }}
                   >
                     <span style={{ fontSize: 12.5, fontWeight: 700, color: 'var(--gold-bright)' }}>
-                      卡槽 {idx + 1}
+                      {calibLayout === 4 ? `4卡·槽 ${idx + 1}` : `卡槽 ${idx + 1}`}
                     </span>
                     <span className="mono" style={{ fontSize: 11.5, color: 'var(--text-secondary)' }}>
                       ({px.x}, {px.y}) {px.width}×{px.height}px

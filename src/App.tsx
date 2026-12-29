@@ -144,7 +144,7 @@ export function App() {
   }
 
   const tabTitles: Record<MainTab, string> = {
-    live: '实时对局与三选一决策',
+    live: '实时对局与三/四选一决策',
     lookup: '国服战绩与 10 人查分',
     database: '英雄与海克斯离线图鉴',
     calibration: '设置中心与屏幕校准',
@@ -160,7 +160,7 @@ export function App() {
           </div>
           <div>
             <div className="brand-title">HexPilot</div>
-            <div className="brand-sub mono">v1.5.0 · 数据 {activeDb.meta.patch}</div>
+            <div className="brand-sub mono">v1.6.0 · 数据 {activeDb.meta.patch}</div>
           </div>
         </div>
 

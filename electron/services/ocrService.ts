@@ -6,9 +6,15 @@ import path from 'node:path';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import type { GameDatabase } from '../../src/data/database';
-import type { NormalizedRect, OcrScanResponse, OcrSlotResult } from '../../src/types/game';
+import type {
+  CalibrationSlots3,
+  CalibrationSlots4,
+  NormalizedRect,
+  OcrScanResponse,
+  OcrSlotResult,
+} from '../../src/types/game';
 import { normalizedToPixels } from '../../src/engine/calibration';
-import { matchAugmentFromOcrText } from '../../src/engine/ocrMatcher';
+import { matchAugmentFromOcrText, selectBestOcrLayout } from '../../src/engine/ocrMatcher';
 
 const execFileAsync = promisify(execFile);
 
@@ -81,8 +87,77 @@ export class OcrService {
     }
   }
 
+  /**
+   * Captures screen once and automatically detects whether 3-card (standard) or
+   * 4-card (Maestro Jhin / 音乐大师) augment choices are displayed on screen.
+   */
+  async scanDualLayoutSlots(
+    slots3: CalibrationSlots3,
+    slots4: CalibrationSlots4,
+    layoutMode: 'auto' | 3 | 4 = 'auto',
+    isAuto = false
+  ): Promise<OcrScanResponse> {
+    if (layoutMode === 3) {
+      const res = await this.scanScreenSlots(slots3, isAuto);
+      return { ...res, detectedLayout: 3 };
+    }
+    if (layoutMode === 4) {
+      const res = await this.scanScreenSlots(slots4, isAuto);
+      return { ...res, detectedLayout: 4 };
+    }
+
+    const start = Date.now();
+    const capture = await this.capturePrimaryScreen();
+    if (!capture.ok || !capture.dataUrl || !capture.width || !capture.height) {
+      return {
+        ok: false,
+        error: capture.error || '截屏失败',
+        slots: [],
+        elapsedMs: Date.now() - start,
+        engine: this.getEngineName(),
+      };
+    }
+
+    const fullImage = nativeImage.createFromDataURL(capture.dataUrl);
+    const allRects: NormalizedRect[] = [...slots3, ...slots4];
+    const buffers = allRects.map((rect) => {
+      const px = normalizedToPixels(rect, capture.width!, capture.height!);
+      return fullImage.crop(px).toPNG();
+    });
+
+    if (isAuto) {
+      const hash = crypto.createHash('sha1');
+      for (const b of buffers) hash.update(b);
+      const digest = hash.digest('hex');
+      if (digest === this.lastAutoFrameHash) {
+        return {
+          ok: true,
+          slots: [],
+          elapsedMs: Date.now() - start,
+          engine: this.getEngineName(),
+        };
+      }
+      this.lastAutoFrameHash = digest;
+    }
+
+    const combined = await this.recognizePngBuffers(buffers, start, capture.dataUrl);
+    if (!combined.ok || combined.slots.length < 7) {
+      return combined;
+    }
+
+    const res3 = combined.slots.slice(0, 3).map((s, idx) => ({ ...s, slotIndex: idx }));
+    const res4 = combined.slots.slice(3, 7).map((s, idx) => ({ ...s, slotIndex: idx }));
+    const picked = selectBestOcrLayout(res3, res4, isAuto ? 0.62 : 0.48);
+
+    return {
+      ...combined,
+      slots: picked.slots,
+      detectedLayout: picked.layout,
+    };
+  }
+
   async scanScreenSlots(
-    slots: [NormalizedRect, NormalizedRect, NormalizedRect],
+    slots: NormalizedRect[],
     isAuto = false
   ): Promise<OcrScanResponse> {
     const start = Date.now();
@@ -118,13 +193,21 @@ export class OcrService {
       this.lastAutoFrameHash = digest;
     }
 
-    return this.recognizePngBuffers(buffers, start, capture.dataUrl);
+    const res = await this.recognizePngBuffers(buffers, start, capture.dataUrl);
+    return {
+      ...res,
+      detectedLayout: slots.length === 4 ? 4 : 3,
+    };
   }
 
-  async recognizeDataUrls(slotDataUrls: [string, string, string]): Promise<OcrScanResponse> {
+  async recognizeDataUrls(slotDataUrls: string[]): Promise<OcrScanResponse> {
     const start = Date.now();
     const buffers = slotDataUrls.map((url) => nativeImage.createFromDataURL(url).toPNG());
-    return this.recognizePngBuffers(buffers, start);
+    const res = await this.recognizePngBuffers(buffers, start);
+    return {
+      ...res,
+      detectedLayout: slotDataUrls.length === 4 ? 4 : 3,
+    };
   }
 
   private async recognizePngBuffers(
@@ -175,7 +258,7 @@ export class OcrService {
           '-OutputJsonPath',
           outJsonPath,
         ],
-        { timeout: 12000, windowsHide: true }
+        { timeout: 14000, windowsHide: true }
       );
 
       const rawJson = await fs.readFile(outJsonPath, 'utf8');
@@ -207,7 +290,7 @@ export class OcrService {
           ? [parsed.texts]
           : [];
 
-      const slotResults: OcrSlotResult[] = [0, 1, 2].map((slotIndex) => {
+      const slotResults: OcrSlotResult[] = buffers.map((_, slotIndex) => {
         const rawText = rawTexts[slotIndex] || '';
         const match = matchAugmentFromOcrText(rawText, this.db.augments);
         return {

@@ -310,11 +310,16 @@ export interface NormalizedRect {
   height: number; // 0..1
 }
 
+export type CalibrationSlots3 = [NormalizedRect, NormalizedRect, NormalizedRect];
+export type CalibrationSlots4 = [NormalizedRect, NormalizedRect, NormalizedRect, NormalizedRect];
+
 export interface CalibrationConfig {
   presetName: string;
   referenceWidth: number;
   referenceHeight: number;
-  slots: [NormalizedRect, NormalizedRect, NormalizedRect];
+  slots: CalibrationSlots3;
+  slots4?: CalibrationSlots4;
+  layoutMode?: 'auto' | 3 | 4;
 }
 
 export interface HorseChatPreferences {
@@ -384,6 +389,7 @@ export interface OcrScanResponse {
   ok: boolean;
   error?: string;
   slots: OcrSlotResult[];
+  detectedLayout?: 3 | 4;
   elapsedMs: number;
   engine: string;
   capturedPreviewDataUrl?: string;
@@ -548,8 +554,8 @@ export interface HexPilotAPI {
     height?: number;
     error?: string;
   }>;
-  triggerOcrScan: (overrideSlots?: [NormalizedRect, NormalizedRect, NormalizedRect]) => Promise<OcrScanResponse>;
-  recognizeImageDataUrls: (slotDataUrls: [string, string, string]) => Promise<OcrScanResponse>;
+  triggerOcrScan: (overrideSlots?: NormalizedRect[]) => Promise<OcrScanResponse>;
+  recognizeImageDataUrls: (slotDataUrls: string[]) => Promise<OcrScanResponse>;
   confirmPickedAugment: (augmentId: number) => Promise<void>;
   removePickedAugment: (augmentId: number) => Promise<void>;
   setOfferedAugments: (augmentIds: number[]) => Promise<void>;

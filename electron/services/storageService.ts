@@ -2,6 +2,7 @@ import { app } from 'electron';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import type { AppSettings, PostMatchRecord, RawGlobalStatsDataset } from '../../src/types/game';
+import { ensureCalibrationSlots4 } from '../../src/engine/calibration';
 import { normalizeHorseRules } from '../../src/engine/horseEngine';
 import { createDefaultSettings } from '../../src/engine/simulator';
 
@@ -23,6 +24,13 @@ export class StorageService {
     try {
       const raw = await fs.readFile(this.settingsPath, 'utf8');
       const parsed = JSON.parse(raw) as Partial<AppSettings> & { _v?: number };
+      const baseCal =
+        parsed.calibration?.slots?.length === 3 ? parsed.calibration : defaults.calibration;
+      const hydratedCal = {
+        ...baseCal,
+        slots4: ensureCalibrationSlots4(baseCal),
+        layoutMode: baseCal.layoutMode || 'auto',
+      };
       const merged: AppSettings = {
         ...defaults,
         ...parsed,
@@ -31,9 +39,7 @@ export class StorageService {
           ...(parsed.horseChat || {}),
         },
         horseRules: normalizeHorseRules(parsed.horseRules),
-        calibration: parsed.calibration?.slots?.length === 3
-          ? parsed.calibration
-          : defaults.calibration,
+        calibration: hydratedCal,
       };
       if (!parsed._v || parsed._v < 2) {
         merged.autoScanEnabled = true;

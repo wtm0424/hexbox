@@ -198,3 +198,48 @@ export function matchAugmentFromOcrText(
     normalizedInput,
   };
 }
+
+/**
+ * Compares OCR results from the 3-card standard layout vs the 4-card Maestro Jhin layout
+ * captured from the same screenshot, picking whichever layout yields more unique confident
+ * augment hits (with confidence sum tie-breaker).
+ */
+export function selectBestOcrLayout(
+  slots3: Array<{ slotIndex: number; rawText: string; matchedAugmentId: number | null; confidence: number; candidates: Array<{ augmentId: number; name: string; confidence: number }> }>,
+  slots4: Array<{ slotIndex: number; rawText: string; matchedAugmentId: number | null; confidence: number; candidates: Array<{ augmentId: number; name: string; confidence: number }> }>,
+  minConfidence = 0.48
+): { layout: 3 | 4; slots: typeof slots3 } {
+  const scoreSet = (list: typeof slots3) => {
+    const bestByAugment = new Map<number, number>();
+    for (const s of list) {
+      if (s.matchedAugmentId !== null && s.confidence >= minConfidence) {
+        const prev = bestByAugment.get(s.matchedAugmentId) ?? 0;
+        if (s.confidence > prev) bestByAugment.set(s.matchedAugmentId, s.confidence);
+      }
+    }
+    let confSum = 0;
+    for (const c of bestByAugment.values()) confSum += c;
+    return { uniqueHits: bestByAugment.size, confSum };
+  };
+
+  const s3 = scoreSet(slots3);
+  const s4 = scoreSet(slots4);
+
+  // Clear winner by unique matched augment count
+  if (s4.uniqueHits > s3.uniqueHits && s4.uniqueHits >= 2) {
+    return { layout: 4, slots: slots4 };
+  }
+  if (s3.uniqueHits > s4.uniqueHits && s3.uniqueHits >= 1) {
+    return { layout: 3, slots: slots3 };
+  }
+
+  // Tie-breaker: require 4-card layout to beat 3-card confidence sum by a small margin (+0.08)
+  if (s4.uniqueHits >= 2 && s4.confSum > s3.confSum + 0.08) {
+    return { layout: 4, slots: slots4 };
+  }
+  if (s4.uniqueHits > 0 && s3.uniqueHits === 0) {
+    return { layout: 4, slots: slots4 };
+  }
+
+  return { layout: 3, slots: slots3 };
+}

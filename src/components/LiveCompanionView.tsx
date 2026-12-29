@@ -162,22 +162,50 @@ export const LiveCompanionView: React.FC<Props> = ({
       const res = await bridge.triggerOcrScan();
       if (res.ok) {
         const count = res.slots.filter((s) => s.matchedAugmentId !== null).length;
+        const total = res.detectedLayout || (res.slots.length === 4 ? 4 : 3);
+        const layoutTag = total === 4 ? '（四选一）' : '';
         onShowToast(
           connection.simulatorActive
-            ? `已模拟抽卡并完成离线评分（${res.elapsedMs}ms）`
-            : `截屏识别完成：匹配 ${count}/3 张海克斯符文（${res.elapsedMs}ms）`
+            ? `已模拟抽取 ${total} 张海克斯${layoutTag}并完成离线评分（${res.elapsedMs}ms）`
+            : `截屏识别完成：匹配 ${count}/${total} 张海克斯符文${layoutTag}（${res.elapsedMs}ms）`
         );
       } else {
-        onShowToast(res.error || '识别未命中，请先到「屏幕校准」微调卡槽区域');
+        onShowToast(res.error || '识别未命中，请先到「设置中心 → 屏幕框选校准」微调 3卡/4卡 区域');
       }
     } finally {
       setScanning(false);
     }
   };
 
+  const handleToggleFourCardMode = async () => {
+    const current = liveMatch?.offeredAugmentIds || [];
+    if (current.length >= 4) {
+      await bridge.setOfferedAugments(current.slice(0, 3));
+      onShowToast('已切回常规 3 卡（三选一）展示');
+      return;
+    }
+    const existingRarity = db.augmentById.get(current[0])?.rarity;
+    const pickedSet = new Set([...(liveMatch?.pickedAugmentIds || []), ...current]);
+    const extraCandidate =
+      db.augments.find((a) => (!existingRarity || a.rarity === existingRarity) && !pickedSet.has(a.id)) ||
+      db.augments.find((a) => !pickedSet.has(a.id));
+    if (!extraCandidate) return;
+    const next = [...current];
+    while (next.length < 3) {
+      const fill = db.augments.find((a) => !pickedSet.has(a.id) && a.id !== extraCandidate.id);
+      if (!fill) break;
+      next.push(fill.id);
+      pickedSet.add(fill.id);
+    }
+    next.push(extraCandidate.id);
+    await bridge.setOfferedAugments(next.slice(0, 4));
+    onShowToast(`已切换至「音乐大师」四选一（已补入第 4 张：${extraCandidate.name}，可点手动纠偏替换）`);
+  };
+
   const handleReplaceSlot = async (slotIndex: number, augmentId: number) => {
     const next = [...(liveMatch?.offeredAugmentIds || [])];
-    while (next.length < 3) next.push(db.augments[0].id);
+    const minLen = Math.max(3, slotIndex + 1, next.length);
+    while (next.length < minLen) next.push(db.augments[0].id);
     next[slotIndex] = augmentId;
     await bridge.setOfferedAugments(next);
     setSlotPickerIndex(null);
@@ -200,6 +228,8 @@ export const LiveCompanionView: React.FC<Props> = ({
       )
       .slice(0, 40);
   }, [db.augments, slotSearch]);
+
+  const isFourCardView = (liveMatch?.offeredAugmentIds?.length || 0) >= 4;
 
   return (
     <div className="stack">
@@ -228,7 +258,7 @@ export const LiveCompanionView: React.FC<Props> = ({
                 className={connection.phase === 'InProgress' ? 'active' : ''}
                 onClick={() => handlePhaseSwitch('InProgress')}
               >
-                对局中 · 三选一
+                对局中 · 三/四选一
               </button>
               <button
                 className={connection.phase === 'EndOfGame' ? 'active' : ''}
@@ -257,6 +287,16 @@ export const LiveCompanionView: React.FC<Props> = ({
               </select>
             )}
 
+            {connection.phase === 'InProgress' && (
+              <button
+                className={`btn btn-sm ${isFourCardView ? 'btn-emerald' : 'btn-secondary'}`}
+                onClick={() => void handleToggleFourCardMode()}
+                title="海克斯大乱斗 4.0「音乐大师（烬）」对局每次弹出 4 张符文；实机按快捷键会自动判别，也可在此手动切换 3卡/4卡 对比"
+              >
+                {isFourCardView ? '四选一：开 (点切3卡)' : '切换四选一 (音乐大师)'}
+              </button>
+            )}
+
             <button
               className="btn btn-primary btn-sm"
               onClick={handleScan}
@@ -264,8 +304,10 @@ export const LiveCompanionView: React.FC<Props> = ({
             >
               {scanning ? <RefreshCw size={14} className="spin" /> : <Camera size={14} />}
               {connection.simulatorActive
-                ? '模拟抽取三选一'
-                : `截屏识别三选一 (${settings.scanHotkey})`}
+                ? isFourCardView
+                  ? '模拟抽取四选一'
+                  : '模拟抽取三选一'
+                : `截屏自动识别 (${settings.scanHotkey})`}
             </button>
           </div>
         </div>
@@ -575,7 +617,12 @@ export const LiveCompanionView: React.FC<Props> = ({
             className={`decision-banner ${augmentDecision.rerollAdvice.shouldReroll ? 'reroll' : 'lock'}`}
           >
             <div>
-              <div className="decision-headline">{augmentDecision.rerollAdvice.headline}</div>
+              <div className="row-wrap" style={{ gap: 8 }}>
+                <div className="decision-headline">{augmentDecision.rerollAdvice.headline}</div>
+                {augmentDecision.recommendations.length >= 4 && (
+                  <span className="tag-chip accent">音乐大师 · 四选一</span>
+                )}
+              </div>
               <div className="decision-detail">{augmentDecision.rerollAdvice.detail}</div>
             </div>
             <span className="mono panel-subtitle" style={{ flexShrink: 0 }}>
@@ -585,8 +632,8 @@ export const LiveCompanionView: React.FC<Props> = ({
             </span>
           </div>
 
-          {/* 3-Pick-1 Cards Grid */}
-          <div className="grid-3">
+          {/* 3-Pick-1 / 4-Pick-1 Cards Grid */}
+          <div className={augmentDecision.recommendations.length >= 4 ? 'grid-4' : 'grid-3'}>
             {augmentDecision.recommendations.map((rec) => {
               const isPicked = liveMatch.pickedAugmentIds.includes(rec.augment.id);
               return (

@@ -44,9 +44,9 @@ const api: HexPilotAPI = {
   openCalibrationOverlay: () => ipcRenderer.invoke('hexpilot:open-calibration'),
   closeCalibrationOverlay: () => ipcRenderer.invoke('hexpilot:close-calibration'),
   captureScreenForCalibration: () => ipcRenderer.invoke('hexpilot:capture-calibration-screen'),
-  triggerOcrScan: (overrideSlots?: [NormalizedRect, NormalizedRect, NormalizedRect]) =>
+  triggerOcrScan: (overrideSlots?: NormalizedRect[]) =>
     ipcRenderer.invoke('hexpilot:trigger-ocr-scan', overrideSlots),
-  recognizeImageDataUrls: (slotDataUrls: [string, string, string]) =>
+  recognizeImageDataUrls: (slotDataUrls: string[]) =>
     ipcRenderer.invoke('hexpilot:recognize-data-urls', slotDataUrls),
   confirmPickedAugment: (augmentId: number) =>
     ipcRenderer.invoke('hexpilot:confirm-picked-augment', augmentId),

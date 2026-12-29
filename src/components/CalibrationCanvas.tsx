@@ -3,16 +3,17 @@ import { clampRect } from '../engine/calibration';
 import type { NormalizedRect } from '../types/game';
 
 interface Props {
-  slots: [NormalizedRect, NormalizedRect, NormalizedRect];
+  slots: NormalizedRect[];
   referenceWidth: number;
   referenceHeight: number;
   backgroundImageUrl?: string | null;
   fullscreen?: boolean;
-  onChange: (nextSlots: [NormalizedRect, NormalizedRect, NormalizedRect]) => void;
+  onChange: (nextSlots: NormalizedRect[]) => void;
 }
 
-const SLOT_TITLES = ['卡槽 1', '卡槽 2', '卡槽 3'];
-const MOCK_SAMPLE_NAMES = ['暴击律动', '升级：无尽之刃', '全心为你'];
+const SLOT_TITLES = ['卡槽 1', '卡槽 2', '卡槽 3', '卡槽 4'];
+const MOCK_SAMPLE_NAMES_3 = ['暴击律动', '升级：无尽之刃', '全心为你'];
+const MOCK_SAMPLE_NAMES_4 = ['暴击律动', '升级：无尽之刃', '全心为你', '珠光护手'];
 
 export const CalibrationCanvas: React.FC<Props> = ({
   slots,
@@ -73,12 +74,7 @@ export const CalibrationCanvas: React.FC<Props> = ({
             height: drag.origRect.height + dy,
           });
 
-    const next: [NormalizedRect, NormalizedRect, NormalizedRect] = [
-      slots[0],
-      slots[1],
-      slots[2],
-    ];
-    next[drag.index] = updated;
+    const next = slots.map((s, idx) => (idx === drag.index ? updated : s));
     onChange(next);
   };
 
@@ -87,15 +83,26 @@ export const CalibrationCanvas: React.FC<Props> = ({
   };
 
   const stageStyle: React.CSSProperties = fullscreen
-    ? { position: 'fixed', inset: 0, width: '100vw', height: '100vh', background: 'transparent', border: 'none', borderRadius: 0 }
+    ? {
+        position: 'fixed',
+        inset: 0,
+        width: '100vw',
+        height: '100vh',
+        background: 'transparent',
+        border: 'none',
+        borderRadius: 0,
+      }
     : { aspectRatio: `${referenceWidth} / ${referenceHeight}` };
 
-  // Compute Riot's exact height-scaled 1200p reference card positions so mockup matches any aspect ratio (16:9, 16:10, 21:9)
+  const isFourCard = slots.length === 4;
+  const mockNames = isFourCard ? MOCK_SAMPLE_NAMES_4 : MOCK_SAMPLE_NAMES_3;
+
+  // Height-scaled 1200p reference card positions matching Riot's 3-card & 4-card Maestro UI
   const scale = referenceHeight / 1200;
-  const mockCardW = (364 * scale) / referenceWidth;
+  const mockCardW = ((isFourCard ? 356 : 364) * scale) / referenceWidth;
   const mockCardH = 586 / 1200;
   const mockCardTop = 237 / 1200;
-  const mockStride = (396 * scale) / referenceWidth;
+  const mockStride = ((isFourCard ? 384 : 396) * scale) / referenceWidth;
 
   return (
     <div
@@ -114,8 +121,8 @@ export const CalibrationCanvas: React.FC<Props> = ({
         />
       ) : !fullscreen ? (
         <div className="mock-game-cards">
-          {MOCK_SAMPLE_NAMES.map((title, idx) => {
-            const offset = idx - 1;
+          {mockNames.map((title, idx) => {
+            const offset = isFourCard ? idx - 1.5 : idx - 1;
             const leftPct = (0.5 + offset * mockStride - mockCardW / 2) * 100;
             return (
               <div
@@ -154,7 +161,7 @@ export const CalibrationCanvas: React.FC<Props> = ({
           }}
           onPointerDown={(e) => handlePointerDown(e, idx, 'move')}
         >
-          <span className="calib-label mono">{SLOT_TITLES[idx]}</span>
+          <span className="calib-label mono">{SLOT_TITLES[idx] || `卡槽 ${idx + 1}`}</span>
           <div
             className="calib-handle"
             title="拖动右下角调整识别框大小"

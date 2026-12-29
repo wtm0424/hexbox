@@ -169,21 +169,23 @@ export const OverlayHud: React.FC<Props> = ({
 
   const handleScanNow = async () => {
     setScanning(true);
-    setLocalMsg('正在截屏识别三张海克斯卡片...');
+    setLocalMsg('正在截屏自动识别三选一 / 四选一海克斯卡片...');
     try {
       const res = await bridge.triggerOcrScan();
       if (!res.ok) {
         setLocalMsg(res.error || '识别失败，请检查无边框模式与屏幕校准');
       } else {
         const matched = res.slots.filter((s) => s.matchedAugmentId !== null);
+        const total = res.detectedLayout || (res.slots.length === 4 ? 4 : 3);
+        const layoutTag = total === 4 ? '（四选一）' : '';
         if (matched.length > 0) {
-          setLocalMsg(`识别成功：匹配 ${matched.length}/3 张 (${res.elapsedMs}ms)`);
+          setLocalMsg(`识别成功：匹配 ${matched.length}/${total} 张${layoutTag} (${res.elapsedMs}ms)`);
         } else {
           const raw = res.slots.map((s) => s.rawText).filter(Boolean).join(' / ');
           setLocalMsg(
             raw
-              ? `未命中海克斯名（识别到：「${raw}」），请微调校准框`
-              : '未检测到卡片文字，请确认游戏内正弹出三选一界面'
+              ? `未命中海克斯名（识别到：「${raw}」），请微调 3卡/4卡 校准框`
+              : '未检测到卡片文字，请确认游戏内正弹出三选一或四选一界面'
           );
         }
       }
@@ -194,7 +196,7 @@ export const OverlayHud: React.FC<Props> = ({
 
   const handleManualAdd = async (augId: number) => {
     const current = liveMatch?.offeredAugmentIds || [];
-    const next = [...current.filter((id) => id !== augId), augId].slice(-3);
+    const next = [...current.filter((id) => id !== augId), augId].slice(-4);
     await bridge.setOfferedAugments(next);
     setManualQuery('');
   };
@@ -227,7 +229,7 @@ export const OverlayHud: React.FC<Props> = ({
           <button
             className="btn btn-subtle btn-sm"
             style={{ padding: '3px 6px' }}
-            title={`截屏识别三选一 (${settings.scanHotkey})`}
+            title={`截屏识别三/四选一 (${settings.scanHotkey})`}
             onClick={handleScanNow}
             disabled={scanning}
           >
@@ -552,8 +554,15 @@ export const OverlayHud: React.FC<Props> = ({
                       : 'rgba(52, 211, 153, 0.09)',
                   }}
                 >
-                  <div style={{ fontSize: 12.5, fontWeight: 700 }}>
-                    {decision.rerollAdvice.headline}
+                  <div className="row" style={{ justifyContent: 'space-between', gap: 6 }}>
+                    <div style={{ fontSize: 12.5, fontWeight: 700 }}>
+                      {decision.rerollAdvice.headline}
+                    </div>
+                    {decision.recommendations.length >= 4 && (
+                      <span className="tag-chip accent" style={{ fontSize: 10, flexShrink: 0 }}>
+                        四选一
+                      </span>
+                    )}
                   </div>
                 </div>
 

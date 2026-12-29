@@ -711,3 +711,84 @@ describe('Windows Anti-Cheat & Safe Settings Defaults', () => {
     expect(removedScriptExists).toBe(false);
   });
 });
+
+describe('3-Pick-1 & 4-Pick-1 (Maestro Jhin) Adaptive Support', () => {
+  it('computes non-overlapping 3-slot and 4-slot calibration presets across aspect ratios', async () => {
+    const { computePresetCalibration, ensureCalibrationSlots4 } = await import(
+      '../src/engine/calibration'
+    );
+
+    for (const [w, h] of [
+      [1920, 1080],
+      [2560, 1440],
+      [2560, 1600],
+      [3440, 1440],
+    ] as const) {
+      const cal = computePresetCalibration(w, h);
+      expect(cal.slots.length).toBe(3);
+      expect(cal.layoutMode).toBe('auto');
+      const s4 = ensureCalibrationSlots4(cal);
+      expect(s4.length).toBe(4);
+      // Verify slots4 are strictly ordered left-to-right with zero overlap and within [0, 1]
+      for (let i = 0; i < 4; i++) {
+        expect(s4[i].x).toBeGreaterThanOrEqual(0);
+        expect(s4[i].x + s4[i].width).toBeLessThanOrEqual(1);
+        if (i > 0) {
+          expect(s4[i].x).toBeGreaterThan(s4[i - 1].x + s4[i - 1].width);
+        }
+      }
+    }
+  });
+
+  it('auto-detects 4-card vs 3-card screens via selectBestOcrLayout and evaluates 4 offered augments', async () => {
+    const { selectBestOcrLayout } = await import('../src/engine/ocrMatcher');
+
+    // Scenario A: 4-card Maestro Jhin screen -> 4-slot boxes hit 4 distinct augments, 3-slot boxes miss/garble
+    const maestroPicked = selectBestOcrLayout(
+      [
+        { slotIndex: 0, rawText: '破', matchedAugmentId: null, confidence: 0, candidates: [] },
+        { slotIndex: 1, rawText: '升级', matchedAugmentId: 101, confidence: 0.55, candidates: [] },
+        { slotIndex: 2, rawText: '', matchedAugmentId: null, confidence: 0, candidates: [] },
+      ],
+      [
+        { slotIndex: 0, rawText: '暴击律动', matchedAugmentId: 201, confidence: 0.96, candidates: [] },
+        { slotIndex: 1, rawText: '珠光护手', matchedAugmentId: 202, confidence: 0.95, candidates: [] },
+        { slotIndex: 2, rawText: '升级：无尽之刃', matchedAugmentId: 203, confidence: 0.94, candidates: [] },
+        { slotIndex: 3, rawText: '全心为你', matchedAugmentId: 204, confidence: 0.91, candidates: [] },
+      ]
+    );
+    expect(maestroPicked.layout).toBe(4);
+    expect(maestroPicked.slots.length).toBe(4);
+
+    // Scenario B: Standard 3-card screen -> 3-slot boxes hit 3 augments cleanly, 4-slot boxes hit <= 1
+    const standardPicked = selectBestOcrLayout(
+      [
+        { slotIndex: 0, rawText: '暴击律动', matchedAugmentId: 201, confidence: 0.97, candidates: [] },
+        { slotIndex: 1, rawText: '珠光护手', matchedAugmentId: 202, confidence: 0.96, candidates: [] },
+        { slotIndex: 2, rawText: '全心为你', matchedAugmentId: 204, confidence: 0.92, candidates: [] },
+      ],
+      [
+        { slotIndex: 0, rawText: '律', matchedAugmentId: null, confidence: 0, candidates: [] },
+        { slotIndex: 1, rawText: '珠光', matchedAugmentId: 202, confidence: 0.65, candidates: [] },
+        { slotIndex: 2, rawText: '护手', matchedAugmentId: 202, confidence: 0.62, candidates: [] },
+        { slotIndex: 3, rawText: '', matchedAugmentId: null, confidence: 0, candidates: [] },
+      ]
+    );
+    expect(standardPicked.layout).toBe(3);
+    expect(standardPicked.slots.length).toBe(3);
+
+    // Augment decision engine cleanly scores and ranks 4 offered augments (#1..#4)
+    const jinx = defaultDatabase.championById.get('Jinx')!;
+    const fourOffered = defaultDatabase.augments.filter((a) => a.rarity === 'gold').slice(0, 4);
+    const decision = evaluateAugmentChoices({
+      champion: jinx,
+      offeredAugments: fourOffered,
+      pickedAugments: [],
+      allyChampions: [jinx],
+      enemyChampions: [],
+      db: defaultDatabase,
+    });
+    expect(decision.recommendations.length).toBe(4);
+    expect(decision.recommendations.map((r) => r.rank)).toEqual([1, 2, 3, 4]);
+  });
+});

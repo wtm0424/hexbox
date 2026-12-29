@@ -1,21 +1,27 @@
-import type { CalibrationConfig, NormalizedRect } from '../types/game';
+import type {
+  CalibrationConfig,
+  CalibrationSlots3,
+  CalibrationSlots4,
+  NormalizedRect,
+} from '../types/game';
 
 /**
- * Resolution-independent KIWI 3-Pick-1 card title geometry derived directly
- * from Riot's official KiwiAugmentSelection UI layout (reference height 1200,
+ * Resolution-independent KIWI 3-Pick-1 & 4-Pick-1 (Maestro Jhin / 音乐大师) card title geometry
+ * derived from Riot's official KiwiAugmentSelection UI layout (reference height 1200,
  * Anchor [0.5, 1.0], IgnoreGlobalScale = true).
  *
  * In 1200p reference units:
- * - Center card X: [618, 982] (width 364, center 800)
- * - Card title box (Augment_Name): X offset from card center = [-144, +144] (width 288)
- * - Card title Y: [498, 531] (padded slightly to [488, 542] for crisp Chinese OCR)
- * - Horizontal card center-to-center stride: ~396 units
+ * - 3-card standard layout: horizontal center offsets = [-1, 0, +1] * 388
+ * - 4-card Maestro layout:  horizontal center offsets = [-1.5, -0.5, +0.5, +1.5] * 384
+ * - Card title box (Augment_Name): centered on card X, width ~290, Y [470..522]
  */
 const REF_HEIGHT = 1200;
-const CARD_STRIDE_REF = 388;
-const TITLE_WIDTH_REF = 290;
+const CARD_STRIDE_3_REF = 388;
+const CARD_STRIDE_4_REF = 384;
+const TITLE_WIDTH_3_REF = 290;
+const TITLE_WIDTH_4_REF = 296;
 const TITLE_TOP_REF = 470;
-const TITLE_HEIGHT_REF = 52;
+const TITLE_HEIGHT_REF = 54;
 
 export interface ResolutionPreset {
   id: string;
@@ -47,20 +53,16 @@ export function clampRect(rect: NormalizedRect): NormalizedRect {
   };
 }
 
-/**
- * Computes mathematically height-scaled normalized [0..1] capture regions for any screen aspect ratio.
- */
-export function computePresetCalibration(
+export function computeThreeSlotDefaults(
   screenWidth: number,
-  screenHeight: number,
-  presetName = '自适应预设'
-): CalibrationConfig {
+  screenHeight: number
+): CalibrationSlots3 {
   const scale = screenHeight / REF_HEIGHT;
   const centerX = screenWidth / 2;
-  const boxW = TITLE_WIDTH_REF * scale;
+  const boxW = TITLE_WIDTH_3_REF * scale;
   const boxH = TITLE_HEIGHT_REF * scale;
   const boxTop = TITLE_TOP_REF * scale;
-  const stridePx = CARD_STRIDE_REF * scale;
+  const stridePx = CARD_STRIDE_3_REF * scale;
 
   const makeSlot = (offsetIndex: -1 | 0 | 1): NormalizedRect => {
     const slotCenterX = centerX + offsetIndex * stridePx;
@@ -72,11 +74,60 @@ export function computePresetCalibration(
     });
   };
 
+  return [makeSlot(-1), makeSlot(0), makeSlot(1)];
+}
+
+export function computeFourSlotDefaults(
+  screenWidth: number,
+  screenHeight: number
+): CalibrationSlots4 {
+  const scale = screenHeight / REF_HEIGHT;
+  const centerX = screenWidth / 2;
+  const boxW = TITLE_WIDTH_4_REF * scale;
+  const boxH = TITLE_HEIGHT_REF * scale;
+  const boxTop = TITLE_TOP_REF * scale;
+  const stridePx = CARD_STRIDE_4_REF * scale;
+
+  const makeSlot = (offsetIndex: -1.5 | -0.5 | 0.5 | 1.5): NormalizedRect => {
+    const slotCenterX = centerX + offsetIndex * stridePx;
+    return clampRect({
+      x: (slotCenterX - boxW / 2) / screenWidth,
+      y: boxTop / screenHeight,
+      width: boxW / screenWidth,
+      height: boxH / screenHeight,
+    });
+  };
+
+  return [makeSlot(-1.5), makeSlot(-0.5), makeSlot(0.5), makeSlot(1.5)];
+}
+
+export function ensureCalibrationSlots4(calibration: CalibrationConfig): CalibrationSlots4 {
+  if (Array.isArray(calibration.slots4) && calibration.slots4.length === 4) {
+    return calibration.slots4;
+  }
+  return computeFourSlotDefaults(
+    calibration.referenceWidth || 1920,
+    calibration.referenceHeight || 1080
+  );
+}
+
+/**
+ * Computes mathematically height-scaled normalized [0..1] capture regions for BOTH
+ * 3-card standard & 4-card Maestro Jhin layouts across any screen aspect ratio.
+ */
+export function computePresetCalibration(
+  screenWidth: number,
+  screenHeight: number,
+  presetName = '自适应预设',
+  layoutMode: 'auto' | 3 | 4 = 'auto'
+): CalibrationConfig {
   return {
     presetName,
     referenceWidth: screenWidth,
     referenceHeight: screenHeight,
-    slots: [makeSlot(-1), makeSlot(0), makeSlot(1)],
+    slots: computeThreeSlotDefaults(screenWidth, screenHeight),
+    slots4: computeFourSlotDefaults(screenWidth, screenHeight),
+    layoutMode,
   };
 }
 

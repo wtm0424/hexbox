@@ -16,7 +16,10 @@ import {
   defaultDatabase,
   type GameDatabase,
 } from '../src/data/database';
-import { computePresetCalibration } from '../src/engine/calibration';
+import {
+  computePresetCalibration,
+  ensureCalibrationSlots4,
+} from '../src/engine/calibration';
 import {
   createDefaultSettings,
   createDemoLiveScout,
@@ -410,7 +413,7 @@ function openCalibrationWindow(): void {
 let ocrScanInFlight = false;
 
 async function performOcrScan(
-  overrideSlots?: [NormalizedRect, NormalizedRect, NormalizedRect],
+  overrideSlots?: NormalizedRect[],
   isAuto = false
 ): Promise<OcrScanResponse> {
   if (ocrScanInFlight) {
@@ -424,8 +427,15 @@ async function performOcrScan(
   }
   ocrScanInFlight = true;
   try {
-    const slots = overrideSlots || settings.calibration.slots;
-    const res = await ocrService.scanScreenSlots(slots, isAuto);
+    const res =
+      overrideSlots && overrideSlots.length > 0
+        ? await ocrService.scanScreenSlots(overrideSlots, isAuto)
+        : await ocrService.scanDualLayoutSlots(
+            settings.calibration.slots,
+            ensureCalibrationSlots4(settings.calibration),
+            settings.calibration.layoutMode || 'auto',
+            isAuto
+          );
     const target = simulatorActive ? simLiveMatch : realLiveMatch;
 
     if (res.ok) {
@@ -437,6 +447,8 @@ async function performOcrScan(
         .filter((id): id is number => id !== null);
       const rawTexts = res.slots.map((s) => s.rawText);
       const confidences = confidentSlots.map((s) => s.confidence);
+      const totalSlots = res.detectedLayout || (res.slots.length === 4 ? 4 : 3);
+      const layoutTag = totalSlots === 4 ? '（四选一）' : '';
 
       // Auto-scan only commits when >=2 real augments are visible on screen (avoids normal combat noise)
       const minRequired = isAuto ? 2 : 1;
@@ -451,7 +463,7 @@ async function performOcrScan(
           target.lastOcrRawTexts = rawTexts;
           target.lastOcrConfidences = confidences;
           target.lastOcrAt = new Date().toISOString();
-          target.lastOcrStatus = `已识别 ${matchedIds.length}/3 张海克斯符文 (${res.elapsedMs}ms)`;
+          target.lastOcrStatus = `已识别 ${matchedIds.length}/${totalSlots} 张海克斯符文${layoutTag} (${res.elapsedMs}ms)`;
           target.lastOcrError = undefined;
         } else {
           realLiveMatch = {
@@ -470,7 +482,7 @@ async function performOcrScan(
             lastOcrRawTexts: rawTexts,
             lastOcrConfidences: confidences,
             lastOcrAt: new Date().toISOString(),
-            lastOcrStatus: `已识别 ${matchedIds.length}/3 张海克斯符文 (${res.elapsedMs}ms)`,
+            lastOcrStatus: `已识别 ${matchedIds.length}/${totalSlots} 张海克斯符文${layoutTag} (${res.elapsedMs}ms)`,
           };
         }
 
@@ -486,8 +498,8 @@ async function performOcrScan(
         target.lastOcrRawTexts = rawTexts;
         target.lastOcrAt = new Date().toISOString();
         target.lastOcrError = joinedRaw
-          ? `未匹配到海克斯名称（读到文字：「${joinedRaw}」），可到「屏幕校准」微调框位置`
-          : '未在识别框内读到文字：请确认当前屏幕正显示三选一界面，且游戏处于「无边框」模式';
+          ? `未匹配到海克斯名称（读到文字：「${joinedRaw}」），可到「屏幕校准」微调 3卡/4卡 框位置`
+          : '未在识别框内读到文字：请确认当前屏幕正显示三选一/四选一界面，且游戏处于「无边框」模式';
         broadcastState();
       }
     } else if (!isAuto && target) {
@@ -613,10 +625,17 @@ function setupIpc(): void {
       ? normalizeHorseRules(partial.horseRules)
       : normalizeHorseRules(settings.horseRules);
 
+    const nextCalibrationBase = partial.calibration ?? settings.calibration;
+    const nextCalibration = {
+      ...nextCalibrationBase,
+      slots4: ensureCalibrationSlots4(nextCalibrationBase),
+      layoutMode: nextCalibrationBase.layoutMode || 'auto',
+    };
+
     settings = {
       ...settings,
       ...partial,
-      calibration: partial.calibration ?? settings.calibration,
+      calibration: nextCalibration,
       horseChat: mergedHorseChat,
       horseRules: mergedHorseRules,
       autoScanIntervalMs: Math.max(
@@ -756,11 +775,11 @@ function setupIpc(): void {
 
   ipcMain.handle(
     'hexpilot:trigger-ocr-scan',
-    (_evt, overrideSlots?: [NormalizedRect, NormalizedRect, NormalizedRect]) =>
+    (_evt, overrideSlots?: NormalizedRect[]) =>
       performOcrScan(overrideSlots)
   );
 
-  ipcMain.handle('hexpilot:recognize-data-urls', (_evt, slotDataUrls: [string, string, string]) =>
+  ipcMain.handle('hexpilot:recognize-data-urls', (_evt, slotDataUrls: string[]) =>
     ocrService.recognizeDataUrls(slotDataUrls)
   );
 
