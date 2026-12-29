@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import {
+  Award,
   ChevronDown,
   ChevronUp,
   Copy,
@@ -17,14 +18,16 @@ import {
   computeComprehensivePlayerReport,
   type MatchDerivedMetrics,
 } from '../engine/matchAnalytics';
+import { analyzePostMatch } from '../engine/postMatchEngine';
 import { renderScoreCardDataUrl } from '../engine/scoreCardCanvas';
 import type {
   DetailedMatch,
   HexPilotAPI,
   LiveTenPlayerScoutResult,
   PlayerMatchLookupResult,
+  PostMatchRecord,
 } from '../types/game';
-import { RarityBadge, SafeIcon } from './Badges';
+import { RarityBadge, SafeIcon, TierBadge } from './Badges';
 
 export interface LookupNavigationTarget {
   mode: 'player' | 'scout';
@@ -571,8 +574,82 @@ export const MatchLookupView: React.FC<Props> = ({
         </div>
 
         {/* Expanded Full 10-Player Detail Drawer */}
-        {expanded && (
+        {expanded && (() => {
+          const postRecord: PostMatchRecord = {
+            id: match.gameId,
+            timestamp: new Date(match.gameCreation).toISOString(),
+            patch: db.meta.patch,
+            championId: me.championId,
+            win: me.win,
+            kills: me.kills,
+            deaths: me.deaths,
+            assists: me.assists,
+            damageDealt: me.damageDealt,
+            damageTaken: me.damageTaken,
+            healingDone: me.healingDone,
+            goldEarned: me.goldEarned,
+            durationSec: match.gameDurationSec,
+            pickedAugmentIds: me.augmentIds,
+            itemIds: me.itemIds,
+            allyChampionIds: allyTeam.map((p) => p.championId),
+            enemyChampionIds: enemyTeam.map((p) => p.championId),
+          };
+          const review = !isRemake ? analyzePostMatch(postRecord, db) : null;
+
+          return (
           <div className="mh-expanded-detail">
+            {/* Merged Post-Match Review Highlights & Suggestions */}
+            {review && (
+              <div
+                style={{
+                  padding: '10px 12px',
+                  borderRadius: 8,
+                  background: 'var(--bg-surface)',
+                  border: '1px solid var(--border-subtle)',
+                  marginBottom: 12,
+                }}
+              >
+                <div className="row-wrap" style={{ justifyContent: 'space-between', gap: 8, marginBottom: 8 }}>
+                  <div className="row" style={{ gap: 7 }}>
+                    <Award size={15} color="var(--gold)" />
+                    <span style={{ fontSize: 12.5, fontWeight: 700 }}>本局复盘点评</span>
+                    <TierBadge tier={review.grade} />
+                  </div>
+                  <div className="row-wrap mono" style={{ gap: 8, fontSize: 11.5, color: 'var(--text-secondary)' }}>
+                    <span>DPM {review.dpm}</span>
+                    <span>伤害经济比 {review.goldEfficiency}</span>
+                    <span>评分 {review.score}</span>
+                  </div>
+                </div>
+                <div className="grid-2" style={{ gap: 8 }}>
+                  <div className="stack" style={{ gap: 5 }}>
+                    {review.highlights.map((h, i) => (
+                      <div key={i} className="augment-reason" style={{ padding: '6px 9px', fontSize: 12 }}>
+                        {h}
+                      </div>
+                    ))}
+                  </div>
+                  <div className="stack" style={{ gap: 5 }}>
+                    {review.suggestions.map((s, i) => (
+                      <div
+                        key={i}
+                        style={{
+                          fontSize: 12,
+                          color: 'var(--amber)',
+                          background: 'var(--amber-soft)',
+                          padding: '6px 9px',
+                          borderRadius: 6,
+                          lineHeight: 1.45,
+                        }}
+                      >
+                        建议：{s}
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              </div>
+            )}
+
             {/* Full Augment Pills for Target Player */}
             {me.augmentIds.length > 0 && (
               <div className="row-wrap" style={{ gap: 6, marginBottom: 12 }}>
@@ -725,7 +802,8 @@ export const MatchLookupView: React.FC<Props> = ({
               </div>
             )}
           </div>
-        )}
+          );
+        })()}
       </div>
     );
   };

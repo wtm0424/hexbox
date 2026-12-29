@@ -5,7 +5,6 @@ import {
   Eye,
   EyeOff,
   Hexagon,
-  History,
   LayoutDashboard,
   Layers,
   Moon,
@@ -18,12 +17,11 @@ import type { HexPilotStateSnapshot } from './types/game';
 import { CalibrationView } from './components/CalibrationView';
 import { DatabaseView } from './components/DatabaseView';
 import { FullscreenCalibration } from './components/FullscreenCalibration';
-import { HistoryView } from './components/HistoryView';
 import { LiveCompanionView } from './components/LiveCompanionView';
 import { MatchLookupView, type LookupNavigationTarget } from './components/MatchLookupView';
 import { OverlayHud } from './components/OverlayHud';
 
-type MainTab = 'live' | 'lookup' | 'database' | 'history' | 'calibration';
+type MainTab = 'live' | 'lookup' | 'database' | 'calibration';
 
 function getWindowRoute(): 'main' | 'overlay' | 'calibration' {
   const hash = window.location.hash.replace(/^#\/?/, '').toLowerCase();
@@ -118,7 +116,6 @@ export function App() {
     live: '实时对局与三选一决策',
     lookup: '国服战绩与 10 人查分',
     database: '英雄与海克斯离线图鉴',
-    history: '本地赛后复盘记录',
     calibration: '屏幕框选校准与设置',
   };
 
@@ -132,7 +129,7 @@ export function App() {
           </div>
           <div>
             <div className="brand-title">HexPilot</div>
-            <div className="brand-sub mono">v1.2.0 · 数据 {defaultDatabase.meta.patch}</div>
+            <div className="brand-sub mono">v1.2.1 · 数据 {defaultDatabase.meta.patch}</div>
           </div>
         </div>
 
@@ -166,18 +163,10 @@ export function App() {
             <span>符文图鉴</span>
           </button>
           <button
-            className={`nav-item ${tab === 'history' ? 'active' : ''}`}
-            onClick={() => setTab('history')}
-          >
-            <span className="nav-num">04</span>
-            <History size={15} />
-            <span>本地复盘</span>
-          </button>
-          <button
             className={`nav-item ${tab === 'calibration' ? 'active' : ''}`}
             onClick={() => setTab('calibration')}
           >
-            <span className="nav-num">05</span>
+            <span className="nav-num">04</span>
             <Crosshair size={15} />
             <span>校准与设置</span>
           </button>
@@ -361,7 +350,6 @@ export function App() {
                 />
               )}
               {tab === 'database' && <DatabaseView db={defaultDatabase} />}
-              {tab === 'history' && <HistoryView history={state.history} db={defaultDatabase} />}
               {tab === 'calibration' && (
                 <CalibrationView
                   settings={state.settings}
