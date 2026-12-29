@@ -99,8 +99,8 @@ export function computeHorseScore(player: {
   if (score >= 76) return { score, tier: 'top', label: '上等马' };
   if (score >= 62) return { score, tier: 'upper', label: '中上马' };
   if (score >= 46) return { score, tier: 'mid', label: '中等马' };
-  if (score >= 34) return { score, tier: 'lower', label: '中下马' };
-  return { score, tier: 'bottom', label: '下等马' };
+  if (score >= 34) return { score, tier: 'lower', label: '下等马' };
+  return { score, tier: 'bottom', label: '牛马' };
 }
 
 function summarizeTeam(
@@ -275,7 +275,8 @@ export function buildHorseChatLines(
       parts.push(`上等马:${formatPlayerToken(side.topHorse, options.anonymous)}`);
     }
     if (side.bottomHorse && side.bottomHorse.puuid !== side.topHorse?.puuid) {
-      parts.push(`下等马:${formatPlayerToken(side.bottomHorse, options.anonymous)}`);
+      const bottomTitle = side.bottomHorse.horseTier === 'bottom' ? '牛马' : '下等马';
+      parts.push(`${bottomTitle}:${formatPlayerToken(side.bottomHorse, options.anonymous)}`);
     }
     if (parts.length > 0) {
       lines.push(`[${label}] ${parts.join(' | ')}`);
@@ -285,11 +286,14 @@ export function buildHorseChatLines(
   const pushSideFull = (label: string, side: HorseTeamSummary) => {
     if (side.players.length === 0) return;
     const formatCompact = (p: HorseEvaluatedPlayer) => {
-      const roleTag = p.isTeamTopHorse
-        ? '★上'
-        : p.isTeamBottomHorse
-          ? '▼下'
-          : p.horseLabel.slice(0, 2);
+      const roleTag =
+        p.horseTier === 'bottom'
+          ? '▼牛马'
+          : p.isTeamTopHorse
+            ? '★上等'
+            : p.isTeamBottomHorse
+              ? '▼下等'
+              : p.horseLabel.slice(0, 2);
       const idText =
         options.anonymous || !p.shortName
           ? p.championName

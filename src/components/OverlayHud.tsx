@@ -413,7 +413,7 @@ export const OverlayHud: React.FC<Props> = ({
                 {horseReport.allies.bottomHorse && (
                   <div className="row" style={{ justifyContent: 'space-between', fontSize: 11 }}>
                     <span style={{ color: 'var(--coral)', fontWeight: 700 }}>
-                      ▼ 我方下：{horseReport.allies.bottomHorse.championName}({horseReport.allies.bottomHorse.shortName})
+                      ▼ {horseReport.allies.bottomHorse.horseTier === 'bottom' ? '我方牛马' : '我方下'}：{horseReport.allies.bottomHorse.championName}({horseReport.allies.bottomHorse.shortName})
                     </span>
                     <span className="mono" style={{ color: 'var(--text-secondary)' }}>
                       {horseReport.allies.bottomHorse.recentWinRate}%
@@ -433,7 +433,7 @@ export const OverlayHud: React.FC<Props> = ({
                 {horseReport.enemies.bottomHorse && (
                   <div className="row" style={{ justifyContent: 'space-between', fontSize: 11 }}>
                     <span style={{ color: 'var(--teal)', fontWeight: 700 }}>
-                      ▼ 敌方下：{horseReport.enemies.bottomHorse.championName}({horseReport.enemies.bottomHorse.shortName})
+                      ▼ {horseReport.enemies.bottomHorse.horseTier === 'bottom' ? '敌方牛马' : '敌方下'}：{horseReport.enemies.bottomHorse.championName}({horseReport.enemies.bottomHorse.shortName})
                     </span>
                     <span className="mono" style={{ color: 'var(--text-secondary)' }}>
                       {horseReport.enemies.bottomHorse.recentWinRate}%
@@ -724,7 +724,7 @@ export const OverlayHud: React.FC<Props> = ({
                 {horseReport.allies.bottomHorse && (
                   <div className="row" style={{ justifyContent: 'space-between', fontSize: 11 }}>
                     <span style={{ color: 'var(--coral)', fontWeight: 700 }}>
-                      ▼ 我方下：{horseReport.allies.bottomHorse.championName}({horseReport.allies.bottomHorse.shortName})
+                      ▼ {horseReport.allies.bottomHorse.horseTier === 'bottom' ? '我方牛马' : '我方下'}：{horseReport.allies.bottomHorse.championName}({horseReport.allies.bottomHorse.shortName})
                     </span>
                     <span className="mono" style={{ color: 'var(--text-secondary)' }}>
                       {horseReport.allies.bottomHorse.recentWinRate}%
@@ -744,7 +744,7 @@ export const OverlayHud: React.FC<Props> = ({
                 {horseReport.enemies.bottomHorse && (
                   <div className="row" style={{ justifyContent: 'space-between', fontSize: 11 }}>
                     <span style={{ color: 'var(--teal)', fontWeight: 700 }}>
-                      ▼ 敌方下：{horseReport.enemies.bottomHorse.championName}({horseReport.enemies.bottomHorse.shortName})
+                      ▼ {horseReport.enemies.bottomHorse.horseTier === 'bottom' ? '敌方牛马' : '敌方下'}：{horseReport.enemies.bottomHorse.championName}({horseReport.enemies.bottomHorse.shortName})
                     </span>
                     <span className="mono" style={{ color: 'var(--text-secondary)' }}>
                       {horseReport.enemies.bottomHorse.recentWinRate}%

@@ -236,7 +236,13 @@ export const HorseMatchupPanel: React.FC<Props> = ({
                     <div className="row" style={{ gap: 4 }}>
                       <AlertTriangle size={12} color="var(--coral)" />
                       <span style={{ fontSize: 11, fontWeight: 800, color: 'var(--coral)' }}>
-                        {isEnemy ? '敌方下等马' : '我方下等马'}
+                        {isEnemy
+                          ? side.bottomHorse.horseTier === 'bottom'
+                            ? '敌方牛马'
+                            : '敌方下等马'
+                          : side.bottomHorse.horseTier === 'bottom'
+                            ? '我方牛马'
+                            : '我方下等马'}
                       </span>
                       <span className="mono" style={{ fontSize: 11, fontWeight: 700, marginLeft: 'auto' }}>
                         {side.bottomHorse.horseScore}分
@@ -375,7 +381,7 @@ export const HorseMatchupPanel: React.FC<Props> = ({
         <div className="row-wrap" style={{ gap: 8 }}>
           <div className="panel-title">
             <Users size={16} color="var(--gold-bright)" />
-            敌我马匹战力榜 · 上等马 / 下等马
+            敌我马匹战力榜 · 上等马 / 下等马 / 牛马
           </div>
           <span
             className={`tag-chip ${
@@ -451,7 +457,7 @@ export const HorseMatchupPanel: React.FC<Props> = ({
                   setCustomText(null);
                 }}
               >
-                精简(上/下等马)
+                精简(上等/牛马)
               </button>
               <button
                 className={detail === 'full' ? 'active' : ''}

@@ -489,8 +489,17 @@ describe('Ally & Enemy Top/Bottom Horse Rating & Chat Broadcast Engine', () => {
       streak: -4,
     });
     expect(weak.tier).toBe('bottom');
-    expect(weak.label).toBe('下等马');
+    expect(weak.label).toBe('牛马');
     expect(weak.score).toBeLessThan(34);
+
+    const lower = computeHorseScore({
+      recentGames: 10,
+      recentWinRate: 42,
+      avgKda: '2.4',
+      streak: 0,
+    });
+    expect(lower.tier).toBe('lower');
+    expect(lower.label).toBe('下等马');
 
     const hidden = computeHorseScore({
       recentGames: 0,
@@ -509,8 +518,10 @@ describe('Ally & Enemy Top/Bottom Horse Rating & Chat Broadcast Engine', () => {
     });
     expect(report.allies.topHorse?.championName).toBe('金克丝');
     expect(report.allies.bottomHorse?.championName).toBe('布兰德');
+    expect(report.allies.bottomHorse?.horseLabel).toBe('牛马');
     expect(report.enemies.topHorse?.championName).toBe('索拉卡');
     expect(report.enemies.bottomHorse?.championName).toBe('劫');
+    expect(report.enemies.bottomHorse?.horseLabel).toBe('牛马');
 
     const summaryLines = buildHorseChatLines(report, {
       scope: 'both',
@@ -520,10 +531,19 @@ describe('Ally & Enemy Top/Bottom Horse Rating & Chat Broadcast Engine', () => {
     expect(summaryLines.length).toBe(2);
     expect(summaryLines[0]).toContain('[我方]');
     expect(summaryLines[0]).toContain('上等马:金克丝');
-    expect(summaryLines[0]).toContain('下等马:布兰德');
+    expect(summaryLines[0]).toContain('牛马:布兰德');
     expect(summaryLines[1]).toContain('[敌方]');
     expect(summaryLines[1]).toContain('上等马:索拉卡');
-    expect(summaryLines[1]).toContain('下等马:劫');
+    expect(summaryLines[1]).toContain('牛马:劫');
+
+    const fullLines = buildHorseChatLines(report, {
+      scope: 'both',
+      detail: 'full',
+      anonymous: false,
+    });
+    expect(fullLines.length).toBe(4);
+    expect(fullLines.join('\n')).toContain('▼牛马:布兰德');
+    expect(fullLines.join('\n')).toContain('▼牛马:劫');
 
     const anonLines = buildHorseChatLines(report, {
       scope: 'allies',
