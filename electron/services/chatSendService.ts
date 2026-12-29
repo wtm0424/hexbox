@@ -1,45 +1,33 @@
-import { app, clipboard } from 'electron';
-import { execFile } from 'node:child_process';
-import fs from 'node:fs/promises';
-import os from 'node:os';
-import path from 'node:path';
-import { promisify } from 'node:util';
+import { clipboard } from 'electron';
 import type { ChatSendRequest, ChatSendResponse, GamePhase } from '../../src/types/game';
 import type { LcuService } from './lcuService';
 
-const execFileAsync = promisify(execFile);
+const LCU_CHAT_COOLDOWN_MS = 5000;
 
-async function resolveChatScriptPath(): Promise<string> {
-  const candidates = [
-    path.join(process.resourcesPath || '', 'app.asar.unpacked', 'electron', 'scripts', 'send-game-chat.ps1'),
-    path.join(app.getAppPath().replace(/app\.asar$/i, 'app.asar.unpacked'), 'electron', 'scripts', 'send-game-chat.ps1'),
-    path.join(app.getAppPath(), 'electron', 'scripts', 'send-game-chat.ps1'),
-    path.resolve(__dirname, '../electron/scripts/send-game-chat.ps1'),
-  ];
-  for (const p of candidates) {
-    try {
-      await fs.access(p);
-      return p;
-    } catch {
-      // try next candidate
-    }
-  }
-  return candidates[0];
-}
-
+/**
+ * Zero-injection, zero-SendInput chat broadcast service:
+ * - In ChampSelect (when LCU is connected): uses Riot's official local LCU chat room API with rate pacing & cooldown.
+ * - During InProgress / all other phases: writes cleanly to the OS clipboard so the user pastes manually (Enter -> Ctrl+V),
+ *   avoiding any synthetic SendInput keystrokes into League of Legends.exe or teamfight focus interference.
+ */
 export class ChatSendService {
   private lcu: LcuService;
   private sending = false;
+  private lastLcuSendAt = 0;
 
   constructor(lcu: LcuService) {
     this.lcu = lcu;
   }
 
-  async sendMessages(req: ChatSendRequest, activePhase: GamePhase): Promise<ChatSendResponse> {
+  async sendMessages(
+    req: ChatSendRequest,
+    activePhase: GamePhase,
+    strictReadOnly = false
+  ): Promise<ChatSendResponse> {
     const cleanLines = (req.lines || [])
       .map((l) => String(l || '').trim())
       .filter(Boolean)
-      .slice(0, 6);
+      .slice(0, 4);
 
     if (cleanLines.length === 0) {
       return {
@@ -51,13 +39,27 @@ export class ChatSendService {
       };
     }
 
-    if (req.mode === 'clipboard') {
+    if (strictReadOnly) {
       clipboard.writeText(cleanLines.join('\n'));
       return {
         ok: true,
         channel: 'clipboard',
         sentCount: cleanLines.length,
-        message: `已复制 ${cleanLines.length} 行战力播报到剪贴板，在游戏里按 Enter → Ctrl+V 即可发送`,
+        message: `纯只读安全模式：已安全复制 ${cleanLines.length} 行到剪贴板（不发起任何 LCU 写请求）`,
+      };
+    }
+
+    const wantChampSelect =
+      req.mode === 'champ-select' ||
+      (req.mode === 'auto' && activePhase === 'ChampSelect' && this.lcu.isConnected());
+
+    if (!wantChampSelect) {
+      clipboard.writeText(cleanLines.join('\n'));
+      return {
+        ok: true,
+        channel: 'clipboard',
+        sentCount: cleanLines.length,
+        message: `已安全复制 ${cleanLines.length} 行播报到剪贴板，游戏内按 Enter → Ctrl+V 发送（零模拟按键）`,
       };
     }
 
@@ -71,134 +73,51 @@ export class ChatSendService {
       };
     }
 
-    this.sending = true;
-    try {
-      const wantChampSelect =
-        req.mode === 'champ-select' ||
-        (req.mode === 'auto' && activePhase === 'ChampSelect' && this.lcu.isConnected());
-
-      if (wantChampSelect) {
-        const res = await this.lcu.sendChampSelectChat(cleanLines);
-        if (res.ok) {
-          return {
-            ok: true,
-            channel: 'lcu-champ-select',
-            sentCount: res.sentCount,
-            message: `已直发 ${res.sentCount} 行战力播报到选人聊天室`,
-          };
-        }
-        if (req.mode === 'champ-select') {
-          return {
-            ok: false,
-            channel: 'none',
-            sentCount: 0,
-            message: res.error || '选人聊天室直发失败',
-            error: res.error,
-          };
-        }
-        // In 'auto' mode, if LCU conversation was absent, fall through to in-game paste
-      }
-
-      if (process.platform !== 'win32') {
-        clipboard.writeText(cleanLines.join('\n'));
-        return {
-          ok: true,
-          channel: 'clipboard',
-          sentCount: cleanLines.length,
-          message: `当前非 Windows 环境，已复制 ${cleanLines.length} 行播报到剪贴板`,
-        };
-      }
-
-      return await this.sendViaWindowsGameInput(cleanLines, {
-        allChat: Boolean(req.allChat),
-        delayMs: Math.max(0, Math.min(5000, Number(req.delayMs ?? 0))),
-      });
-    } finally {
-      this.sending = false;
-    }
-  }
-
-  private async sendViaWindowsGameInput(
-    lines: string[],
-    opts: { allChat: boolean; delayMs: number }
-  ): Promise<ChatSendResponse> {
-    const tmpDir = path.join(os.tmpdir(), 'hexpilot-chat');
-    await fs.mkdir(tmpDir, { recursive: true });
-    const nonce = `${Date.now()}-${Math.random().toString(16).slice(2, 8)}`;
-    const linesFile = path.join(tmpDir, `lines-${nonce}.txt`);
-    const outFile = path.join(tmpDir, `out-${nonce}.json`);
-
-    try {
-      await fs.writeFile(linesFile, lines.join('\n'), 'utf8');
-      const scriptPath = await resolveChatScriptPath();
-      const timeoutMs = opts.delayMs + lines.length * 1400 + 8000;
-
-      await execFileAsync(
-        'powershell.exe',
-        [
-          '-STA',
-          '-NoProfile',
-          '-NonInteractive',
-          '-ExecutionPolicy',
-          'Bypass',
-          '-File',
-          scriptPath,
-          '-LinesFile',
-          linesFile,
-          '-OutputJsonPath',
-          outFile,
-          '-AllChat',
-          opts.allChat ? '1' : '0',
-          '-DelayMs',
-          String(opts.delayMs),
-          '-LineIntervalMs',
-          '540',
-          '-FocusGame',
-          '1',
-        ],
-        { timeout: timeoutMs, windowsHide: true }
-      );
-
-      const raw = await fs.readFile(outFile, 'utf8');
-      const parsed = JSON.parse(raw) as {
-        ok?: boolean;
-        sentCount?: number;
-        focusedGame?: boolean;
-        error?: string;
-      };
-      if (!parsed.ok) {
-        clipboard.writeText(lines.join('\n'));
-        return {
-          ok: false,
-          channel: 'clipboard',
-          sentCount: 0,
-          message: `游戏内输入失败，已自动复制到剪贴板：${parsed.error || '未知错误'}`,
-          error: parsed.error || '游戏内输入失败',
-        };
-      }
-
-      const channelLabel = opts.allChat ? '所有人聊天框' : '队伍聊天框';
-      return {
-        ok: true,
-        channel: 'ingame-paste',
-        sentCount: parsed.sentCount ?? lines.length,
-        message: parsed.focusedGame
-          ? `已自动切回游戏并向${channelLabel}输入 ${parsed.sentCount ?? lines.length} 行战力播报`
-          : `已向当前焦点窗口聊天框输入 ${parsed.sentCount ?? lines.length} 行（若未在游戏中，请进对局后按快捷键发送）`,
-      };
-    } catch (err) {
-      clipboard.writeText(lines.join('\n'));
-      const msg = err instanceof Error ? err.message : '游戏内输入脚本执行异常';
+    const elapsed = Date.now() - this.lastLcuSendAt;
+    if (elapsed < LCU_CHAT_COOLDOWN_MS) {
+      const waitSec = Math.ceil((LCU_CHAT_COOLDOWN_MS - elapsed) / 1000);
       return {
         ok: false,
-        channel: 'clipboard',
+        channel: 'none',
         sentCount: 0,
-        message: `已保底复制到剪贴板（输入异常：${msg}）`,
-        error: msg,
+        message: `为防聊天室限流，请 ${waitSec} 秒后再直发（也可直接点击复制文案）`,
+        error: `冷却中（${waitSec}s）`,
+      };
+    }
+
+    this.sending = true;
+    try {
+      const res = await this.lcu.sendChampSelectChat(cleanLines);
+      if (res.ok) {
+        this.lastLcuSendAt = Date.now();
+        return {
+          ok: true,
+          channel: 'lcu-champ-select',
+          sentCount: res.sentCount,
+          message: `已直发 ${res.sentCount} 行战力播报到选人聊天室`,
+        };
+      }
+
+      if (req.mode === 'champ-select') {
+        return {
+          ok: false,
+          channel: 'none',
+          sentCount: 0,
+          message: res.error || '选人聊天室直发失败',
+          error: res.error,
+        };
+      }
+
+      // In 'auto' mode, cleanly fall back to zero-risk clipboard copy
+      clipboard.writeText(cleanLines.join('\n'));
+      return {
+        ok: true,
+        channel: 'clipboard',
+        sentCount: cleanLines.length,
+        message: `当前不在选人聊天室，已安全复制 ${cleanLines.length} 行到剪贴板（按 Enter → Ctrl+V 发送）`,
       };
     } finally {
-      await fs.unlink(linesFile).catch(() => {});
-      await fs.unlink(outFile).catch(() => {});
+      this.sending = false;
     }
   }
 }

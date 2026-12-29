@@ -10,6 +10,7 @@ import type {
 } from '../types/game';
 import type { GameDatabase } from '../data/database';
 import { computePresetCalibration } from './calibration';
+import { DEFAULT_HORSE_RULES } from './horseEngine';
 
 export function createDefaultSettings(): AppSettings {
   return {
@@ -17,13 +18,27 @@ export function createDefaultSettings(): AppSettings {
     scanHotkey: 'Alt+F',
     toggleOverlayHotkey: 'Alt+H',
     toggleClickThroughHotkey: 'Alt+L',
-    chatSendHotkey: 'Alt+G',
+    chatSendHotkey: 'PageDown',
     overlayVisible: true,
     overlayClickThrough: false,
     overlayOpacity: 0.92,
     overlaySide: 'right',
-    autoScanEnabled: true,
-    autoScanIntervalMs: 2500,
+    autoShowOverlayOnMatch: true,
+    autoScanEnabled: false,
+    autoScanIntervalMs: 4500,
+    strictReadOnlyMode: false,
+    minimizeToTray: false,
+    launchAtStartup: false,
+    horseChat: {
+      scope: 'both',
+      detail: 'summary',
+      polite: true,
+      anonymous: true,
+    },
+    horseRules: {
+      labels: { ...DEFAULT_HORSE_RULES.labels },
+      thresholds: { ...DEFAULT_HORSE_RULES.thresholds },
+    },
     calibration: computePresetCalibration(1920, 1080, '1920 × 1080 (16:9)'),
   };
 }

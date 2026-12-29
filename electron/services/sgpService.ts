@@ -441,6 +441,7 @@ export class MatchQueryService {
   private sgpToken: string | null = null;
   private sgpServer: SgpServerInfo | null = null;
   private scoutCache = new Map<string, { at: number; matches: DetailedMatch[]; channel: 'sgp' | 'lcu' }>();
+  private lastFullScout: { at: number; result: LiveTenPlayerScoutResult } | null = null;
 
   constructor(lcu: LcuService) {
     this.lcu = lcu;
@@ -718,6 +719,7 @@ export class MatchQueryService {
 
   async fetchLiveTenPlayerScout(): Promise<LiveTenPlayerScoutResult> {
     if (!this.lcu.isConnected()) {
+      this.lastFullScout = null;
       return {
         ok: false,
         error: '尚未连接到国服客户端，无法读取当前对局 10 人列表。',
@@ -726,6 +728,16 @@ export class MatchQueryService {
         enemies: [],
         updatedAt: new Date().toISOString(),
       };
+    }
+
+    // 10-second cooldown cache prevents rapid-click SGP bursts / HTTP 429
+    if (
+      this.lastFullScout &&
+      this.lastFullScout.result.ok &&
+      this.lastFullScout.result.allies.length > 0 &&
+      Date.now() - this.lastFullScout.at < 10_000
+    ) {
+      return this.lastFullScout.result;
     }
 
     try {
@@ -873,13 +885,15 @@ export class MatchQueryService {
         };
       });
 
-      return {
+      const result: LiveTenPlayerScoutResult = {
         ok: true,
         channel: usedChannel,
         allies: scouted.filter((p) => p.team === 'ally'),
         enemies: scouted.filter((p) => p.team === 'enemy'),
         updatedAt: new Date().toISOString(),
       };
+      this.lastFullScout = { at: Date.now(), result };
+      return result;
     } catch (err) {
       return {
         ok: false,

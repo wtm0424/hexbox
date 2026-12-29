@@ -170,11 +170,31 @@ export function createDatabase(data: {
   };
 }
 
-export const defaultDatabase: GameDatabase = createDatabase({
-  meta: metaJson as GameDataMeta,
-  augments: augmentsJson as Augment[],
-  champions: championsJson as Champion[],
-  items: itemsJson as GameItem[],
-  summoners: summonersJson as SummonerSpell[],
-  globalStats: globalStatsJson as unknown as RawGlobalStatsDataset,
-});
+const BUNDLED_GLOBAL_STATS = globalStatsJson as unknown as RawGlobalStatsDataset;
+
+export function createDatabaseWithGlobalStats(
+  override?: RawGlobalStatsDataset | null
+): GameDatabase {
+  const effectiveGlobal = override && override.meta && override.champions ? override : BUNDLED_GLOBAL_STATS;
+  const baseMeta = metaJson as GameDataMeta;
+  const mergedMeta: GameDataMeta =
+    effectiveGlobal?.meta
+      ? {
+          ...baseMeta,
+          globalStatsPatch: effectiveGlobal.meta.patch,
+          globalStatsMatches: effectiveGlobal.meta.validMatches,
+          globalStatsSnapshotAt: effectiveGlobal.meta.snapshotAt,
+        }
+      : baseMeta;
+
+  return createDatabase({
+    meta: mergedMeta,
+    augments: augmentsJson as Augment[],
+    champions: championsJson as Champion[],
+    items: itemsJson as GameItem[],
+    summoners: summonersJson as SummonerSpell[],
+    globalStats: effectiveGlobal,
+  });
+}
+
+export const defaultDatabase: GameDatabase = createDatabaseWithGlobalStats(null);

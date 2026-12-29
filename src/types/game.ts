@@ -317,6 +317,28 @@ export interface CalibrationConfig {
   slots: [NormalizedRect, NormalizedRect, NormalizedRect];
 }
 
+export interface HorseChatPreferences {
+  scope: 'both' | 'allies' | 'enemies';
+  detail: 'summary' | 'full';
+  polite: boolean;
+  anonymous: boolean;
+}
+
+export interface HorseTierRuleConfig {
+  labels: {
+    top: string;
+    mid: string;
+    lower: string;
+    bottom: string;
+    unknown: string;
+  };
+  thresholds: {
+    topMin: number;
+    midMin: number;
+    lowerMin: number;
+  };
+}
+
 export interface AppSettings {
   theme: 'light' | 'dark';
   scanHotkey: string;
@@ -327,8 +349,14 @@ export interface AppSettings {
   overlayClickThrough: boolean;
   overlayOpacity: number; // 0.65..1
   overlaySide: 'left' | 'right';
+  autoShowOverlayOnMatch: boolean;
   autoScanEnabled: boolean;
   autoScanIntervalMs: number;
+  strictReadOnlyMode: boolean;
+  minimizeToTray: boolean;
+  launchAtStartup: boolean;
+  horseChat: HorseChatPreferences;
+  horseRules: HorseTierRuleConfig;
   customGameDir?: string;
   calibration: CalibrationConfig;
 }
@@ -466,19 +494,27 @@ export interface HexPilotStateSnapshot {
   settings: AppSettings;
 }
 
-export type ChatSendMode = 'auto' | 'champ-select' | 'ingame' | 'clipboard';
+export type ChatSendMode = 'auto' | 'champ-select' | 'clipboard';
 
 export interface ChatSendRequest {
   lines: string[];
   mode: ChatSendMode;
-  allChat?: boolean;
-  delayMs?: number;
 }
 
 export interface ChatSendResponse {
   ok: boolean;
-  channel: 'lcu-champ-select' | 'ingame-paste' | 'clipboard' | 'none';
+  channel: 'lcu-champ-select' | 'clipboard' | 'none';
   sentCount: number;
+  message: string;
+  error?: string;
+}
+
+export interface GlobalStatsSyncResponse {
+  ok: boolean;
+  meta?: GlobalStatsMeta;
+  dataset?: RawGlobalStatsDataset;
+  mirror?: string;
+  isNewer?: boolean;
   message: string;
   error?: string;
 }
@@ -487,6 +523,8 @@ export interface HexPilotAPI {
   isElectron: boolean;
   getState: () => Promise<HexPilotStateSnapshot>;
   onStateUpdate: (cb: (state: HexPilotStateSnapshot) => void) => () => void;
+  onToast?: (cb: (message: string) => void) => () => void;
+  onGlobalStatsUpdated?: (cb: (dataset: RawGlobalStatsDataset | null) => void) => () => void;
   updateSettings: (partial: Partial<AppSettings>) => Promise<AppSettings>;
   pickGameDirectory: () => Promise<string | null>;
   retryLcuConnect: () => Promise<void>;
@@ -498,7 +536,7 @@ export interface HexPilotAPI {
   }) => Promise<PlayerMatchLookupResult>;
   fetchLiveTenPlayerScout: () => Promise<LiveTenPlayerScoutResult>;
   sendChatMessages: (req: ChatSendRequest) => Promise<ChatSendResponse>;
-  setQuickChatDraft: (payload: { lines: string[]; allChat: boolean }) => Promise<void>;
+  setQuickChatDraft: (payload: { lines: string[] }) => Promise<void>;
   toggleOverlay: (visible?: boolean) => Promise<boolean>;
   setOverlayClickThrough: (enabled: boolean) => Promise<boolean>;
   openCalibrationOverlay: () => Promise<void>;
@@ -525,6 +563,8 @@ export interface HexPilotAPI {
   }) => Promise<void>;
   saveMatchRecord: (record: PostMatchRecord) => Promise<PostMatchRecord[]>;
   syncOfficialData: () => Promise<{ ok: boolean; meta?: GameDataMeta; error?: string }>;
+  getGlobalStatsOverride?: () => Promise<RawGlobalStatsDataset | null>;
+  syncGlobalStats?: () => Promise<GlobalStatsSyncResponse>;
 }
 
 declare global {

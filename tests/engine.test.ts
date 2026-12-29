@@ -478,7 +478,18 @@ describe('Ally & Enemy Top/Bottom Horse Rating & Chat Broadcast Engine', () => {
     });
     expect(strong.tier).toBe('top');
     expect(strong.label).toBe('上等马');
-    expect(strong.score).toBeGreaterThanOrEqual(76);
+    expect(strong.score).toBeGreaterThanOrEqual(70);
+
+    const mid = computeHorseScore({
+      recentGames: 12,
+      recentWinRate: 58,
+      avgKda: '3.4',
+      streak: 1,
+    });
+    expect(mid.tier).toBe('mid');
+    expect(mid.label).toBe('中等马');
+    expect(mid.score).toBeGreaterThanOrEqual(48);
+    expect(mid.score).toBeLessThan(70);
 
     const weak = computeHorseScore({
       recentGames: 10,
@@ -516,6 +527,8 @@ describe('Ally & Enemy Top/Bottom Horse Rating & Chat Broadcast Engine', () => {
       enemies: demoScout.enemies,
       db: defaultDatabase,
     });
+    const allLabels = [...report.allies.players, ...report.enemies.players].map((p) => p.horseLabel);
+    expect(allLabels).not.toContain('中上马');
     expect(report.allies.topHorse?.championName).toBe('金克丝');
     expect(report.allies.bottomHorse?.championName).toBe('布兰德');
     expect(report.allies.bottomHorse?.horseLabel).toBe('牛马');
@@ -523,10 +536,25 @@ describe('Ally & Enemy Top/Bottom Horse Rating & Chat Broadcast Engine', () => {
     expect(report.enemies.bottomHorse?.championName).toBe('劫');
     expect(report.enemies.bottomHorse?.horseLabel).toBe('牛马');
 
+    // Default polite anti-report mode (enabled by default to avoid verbal-abuse reports)
+    const politeSummary = buildHorseChatLines(report, {
+      scope: 'both',
+      detail: 'summary',
+      anonymous: true,
+      polite: true,
+    });
+    expect(politeSummary.length).toBe(2);
+    expect(politeSummary[0]).toContain('核心大腿:金克丝');
+    expect(politeSummary[0]).toContain('状态低迷:布兰德');
+    expect(politeSummary[0]).not.toContain('牛马');
+    expect(politeSummary[0]).not.toContain('海克斯大乱斗玩家');
+
+    // Classic horse copy when user explicitly toggles off polite mode
     const summaryLines = buildHorseChatLines(report, {
       scope: 'both',
       detail: 'summary',
       anonymous: false,
+      polite: false,
     });
     expect(summaryLines.length).toBe(2);
     expect(summaryLines[0]).toContain('[我方]');
@@ -540,31 +568,146 @@ describe('Ally & Enemy Top/Bottom Horse Rating & Chat Broadcast Engine', () => {
       scope: 'both',
       detail: 'full',
       anonymous: false,
+      polite: false,
     });
     expect(fullLines.length).toBe(4);
     expect(fullLines.join('\n')).toContain('▼牛马:布兰德');
     expect(fullLines.join('\n')).toContain('▼牛马:劫');
+    expect(fullLines.join('\n')).not.toContain('中上马');
 
     const anonLines = buildHorseChatLines(report, {
       scope: 'allies',
       detail: 'summary',
       anonymous: true,
+      polite: false,
     });
     expect(anonLines.length).toBe(1);
     expect(anonLines[0]).not.toContain('海克斯大乱斗玩家');
     expect(anonLines[0]).toContain('金克丝');
+
+    // Custom horse tier labels & score thresholds
+    const customRules = {
+      labels: {
+        top: '大爹',
+        mid: '稳健哥',
+        lower: '小坑',
+        bottom: '大冤种',
+        unknown: '神秘人',
+      },
+      thresholds: {
+        topMin: 75,
+        midMin: 55,
+        lowerMin: 40,
+      },
+    };
+    const customReport = evaluateHorseMatchup({
+      allies: demoScout.allies,
+      enemies: demoScout.enemies,
+      db: defaultDatabase,
+      rules: customRules,
+    });
+    expect(customReport.allies.topHorse?.horseLabel).toBe('大爹');
+    expect(customReport.allies.bottomHorse?.horseLabel).toBe('大冤种');
+    const customChat = buildHorseChatLines(customReport, {
+      scope: 'allies',
+      detail: 'summary',
+      anonymous: true,
+      polite: false,
+      rules: customRules,
+    });
+    expect(customChat[0]).toContain('大爹:金克丝');
+    expect(customChat[0]).toContain('大冤种:布兰德');
   });
 });
 
-describe('Windows PowerShell 5.1 Script Pure-ASCII Safety', () => {
-  it('ensures winrt-ocr.ps1 and send-game-chat.ps1 contain only pure 7-bit ASCII characters', async () => {
+describe('Online Global Win-Rate Sync & Hot-Reload', () => {
+  it('compiles aramhex-data payload and hot-reloads database without restart', async () => {
+    const { compileAramHexGlobalStats } = await import(
+      '../electron/services/globalStatsSyncService'
+    );
+    const { createDatabaseWithGlobalStats } = await import('../src/data/database');
+
+    const compiled = compileAramHexGlobalStats({
+      latest: {
+        patch: '16.25.1',
+        seq: 999,
+        snapshot_at: '2026-12-30T12:00:00Z',
+        matches: 71230000,
+      },
+      ahHeroes: {
+        '222': { win_rate: 0.5621, pick_rate: 0.0812, games: 500000, rank: 1 },
+      },
+      ahHighHeroes: {
+        '222': { win_rate: 0.579, games: 40000, rank: 1 },
+      },
+      ahHeroAugs: {
+        '222': {
+          '1001': { win_rate: 0.612, games: 12000 },
+        },
+      },
+      ahCoreBuilds: {
+        '222': [{ items: [3031, 3085, 3036], win: 0.591, pick: 0.145, games: 24000 }],
+      },
+    });
+
+    expect(compiled.meta.patch).toBe('16.25.1');
+    expect(compiled.meta.seq).toBe(999);
+    expect(compiled.meta.validMatches).toBe(71230000);
+    expect(compiled.champions['222'].w).toBe(56.21);
+
+    const hotDb = createDatabaseWithGlobalStats(compiled);
+    expect(hotDb.globalStatsMeta?.patch).toBe('16.25.1');
+    expect(hotDb.getChampionGlobalStat(222)?.winRate).toBe(56.21);
+    expect(hotDb.getCoreBuildsGlobal(222)[0]?.items).toEqual(['3031', '3085', '3036']);
+  });
+});
+
+describe('Windows Anti-Cheat & Safe Settings Defaults', () => {
+  it('keeps winrt-ocr.ps1 pure 7-bit ASCII, removes SendInput script, and enforces safe defaults', async () => {
     const fs = await import('node:fs/promises');
     const path = await import('node:path');
-    for (const rel of ['electron/scripts/winrt-ocr.ps1', 'electron/scripts/send-game-chat.ps1']) {
-      const content = await fs.readFile(path.resolve(process.cwd(), rel), 'utf8');
-      for (let i = 0; i < content.length; i++) {
-        expect(content.charCodeAt(i), `${rel} char index ${i}`).toBeLessThan(128);
-      }
+    const { createDefaultSettings } = await import('../src/engine/simulator');
+
+    const defaults = createDefaultSettings();
+    expect(defaults.chatSendHotkey).toBe('PageDown');
+    expect(defaults.autoScanEnabled).toBe(false);
+    expect(defaults.autoScanIntervalMs).toBeGreaterThanOrEqual(4500);
+    expect(defaults.strictReadOnlyMode).toBe(false);
+    expect(defaults.autoShowOverlayOnMatch).toBe(true);
+    expect(defaults.minimizeToTray).toBe(false);
+    expect(defaults.launchAtStartup).toBe(false);
+    expect(defaults.horseChat).toEqual({
+      scope: 'both',
+      detail: 'summary',
+      polite: true,
+      anonymous: true,
+    });
+    expect(defaults.horseRules).toEqual({
+      labels: {
+        top: '上等马',
+        mid: '中等马',
+        lower: '下等马',
+        bottom: '牛马',
+        unknown: '隐身马',
+      },
+      thresholds: {
+        topMin: 70,
+        midMin: 48,
+        lowerMin: 34,
+      },
+    });
+
+    const content = await fs.readFile(
+      path.resolve(process.cwd(), 'electron/scripts/winrt-ocr.ps1'),
+      'utf8'
+    );
+    for (let i = 0; i < content.length; i++) {
+      expect(content.charCodeAt(i), `winrt-ocr.ps1 char index ${i}`).toBeLessThan(128);
     }
+    const removedScriptExists = await fs
+      .access(path.resolve(process.cwd(), 'electron/scripts/send-game-chat.ps1'))
+      .then(() => true)
+      .catch(() => false);
+    expect(removedScriptExists).toBe(false);
   });
 });

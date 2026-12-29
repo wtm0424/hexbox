@@ -1,14 +1,23 @@
-import React, { useMemo, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Camera,
   CheckCircle2,
+  CloudDownload,
   Crosshair,
   Database,
   FolderOpen,
+  Keyboard,
+  Lock,
   Maximize2,
+  MessageSquare,
+  Moon,
+  Power,
   RefreshCw,
   RotateCcw,
+  Settings,
+  ShieldCheck,
   Sliders,
+  Sun,
   Upload,
 } from 'lucide-react';
 import type { GameDatabase } from '../data/database';
@@ -17,30 +26,159 @@ import {
   normalizedToPixels,
   RESOLUTION_PRESETS,
 } from '../engine/calibration';
+import {
+  buildHorseChatLines,
+  DEFAULT_HORSE_RULES,
+  evaluateHorseMatchup,
+  normalizeHorseRules,
+} from '../engine/horseEngine';
 import { matchAugmentFromOcrText } from '../engine/ocrMatcher';
-import type { AppSettings, ConnectionStatus, HexPilotAPI, NormalizedRect } from '../types/game';
+import { createDefaultSettings, createDemoLiveScout } from '../engine/simulator';
+import type {
+  AppSettings,
+  ConnectionStatus,
+  HexPilotAPI,
+  HorseTierRuleConfig,
+  NormalizedRect,
+} from '../types/game';
 import { RarityBadge } from './Badges';
 import { CalibrationCanvas } from './CalibrationCanvas';
+import { HotkeyRecorder } from './HotkeyRecorder';
+
+export type SettingsSubTab = 'general' | 'horse' | 'overlay' | 'calibration' | 'client';
 
 interface Props {
   settings: AppSettings;
   connection: ConnectionStatus;
   db: GameDatabase;
   bridge: HexPilotAPI;
+  initialSubTab?: SettingsSubTab;
+  subTabNonce?: number;
   onShowToast: (msg: string) => void;
 }
 
-export const CalibrationView: React.FC<Props> = ({ settings, connection, db, bridge, onShowToast }) => {
+const DEFAULTS = createDefaultSettings();
+
+export const CalibrationView: React.FC<Props> = ({
+  settings,
+  connection,
+  db,
+  bridge,
+  initialSubTab = 'general',
+  subTabNonce = 0,
+  onShowToast,
+}) => {
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const [activeSubTab, setActiveSubTab] = useState<SettingsSubTab>(initialSubTab);
   const [bgImage, setBgImage] = useState<string | null>(null);
   const [ocrTestInput, setOcrTestInput] = useState('更方用的描准镜');
   const [customW, setCustomW] = useState(String(settings.calibration.referenceWidth));
   const [customH, setCustomH] = useState(String(settings.calibration.referenceHeight));
+  const [syncingStats, setSyncingStats] = useState(false);
+  const [lastSyncNote, setLastSyncNote] = useState<string | null>(null);
+
+  useEffect(() => {
+    setActiveSubTab(initialSubTab);
+  }, [initialSubTab, subTabNonce]);
+
+  const horseChat = settings.horseChat || DEFAULTS.horseChat;
+  const horseRules = useMemo(
+    () => normalizeHorseRules(settings.horseRules),
+    [settings.horseRules]
+  );
+
+  // Local draft inputs so users can type Chinese labels & numbers smoothly before blur/commit
+  const [labelDrafts, setLabelDrafts] = useState(horseRules.labels);
+  const [thresholdDrafts, setThresholdDrafts] = useState({
+    topMin: String(horseRules.thresholds.topMin),
+    midMin: String(horseRules.thresholds.midMin),
+    lowerMin: String(horseRules.thresholds.lowerMin),
+  });
+
+  useEffect(() => {
+    setLabelDrafts(horseRules.labels);
+    setThresholdDrafts({
+      topMin: String(horseRules.thresholds.topMin),
+      midMin: String(horseRules.thresholds.midMin),
+      lowerMin: String(horseRules.thresholds.lowerMin),
+    });
+  }, [horseRules]);
+
+  const commitHorseRules = async (next: HorseTierRuleConfig) => {
+    const normalized = normalizeHorseRules(next);
+    await bridge.updateSettings({ horseRules: normalized });
+  };
+
+  const handleLabelChange = (key: keyof HorseTierRuleConfig['labels'], value: string) => {
+    const nextLabels = { ...labelDrafts, [key]: value };
+    setLabelDrafts(nextLabels);
+    void commitHorseRules({
+      labels: nextLabels,
+      thresholds: horseRules.thresholds,
+    });
+  };
+
+  const handleThresholdCommit = (
+    key: keyof HorseTierRuleConfig['thresholds'],
+    rawValue: string
+  ) => {
+    const parsed = Number(rawValue);
+    if (!Number.isFinite(parsed)) {
+      setThresholdDrafts({
+        topMin: String(horseRules.thresholds.topMin),
+        midMin: String(horseRules.thresholds.midMin),
+        lowerMin: String(horseRules.thresholds.lowerMin),
+      });
+      return;
+    }
+    const nextThresholds = {
+      ...horseRules.thresholds,
+      [key]: Math.round(parsed),
+    };
+    void commitHorseRules({
+      labels: labelDrafts,
+      thresholds: nextThresholds,
+    });
+  };
+
+  const handleResetHorseRules = async () => {
+    await bridge.updateSettings({
+      horseRules: {
+        labels: { ...DEFAULT_HORSE_RULES.labels },
+        thresholds: { ...DEFAULT_HORSE_RULES.thresholds },
+      },
+    });
+    onShowToast('已恢复默认马匹称呼与 4 档分数线');
+  };
+
+  const sampleReport = useMemo(() => {
+    const demo = createDemoLiveScout(db);
+    return evaluateHorseMatchup({
+      allies: demo.allies,
+      enemies: demo.enemies,
+      db,
+      rules: horseRules,
+    });
+  }, [db, horseRules]);
+
+  const previewLines = useMemo(
+    () => buildHorseChatLines(sampleReport, { ...horseChat, rules: horseRules }),
+    [sampleReport, horseChat, horseRules]
+  );
 
   const ocrMatch = useMemo(
     () => matchAugmentFromOcrText(ocrTestInput, db.augments),
     [ocrTestInput, db.augments]
   );
+
+  const updateHorseChat = async (partial: Partial<AppSettings['horseChat']>) => {
+    await bridge.updateSettings({
+      horseChat: {
+        ...horseChat,
+        ...partial,
+      },
+    });
+  };
 
   const handleSlotsChange = async (
     nextSlots: [NormalizedRect, NormalizedRect, NormalizedRect]
@@ -79,7 +217,9 @@ export const CalibrationView: React.FC<Props> = ({ settings, connection, db, bri
         setCustomW(String(img.naturalWidth));
         setCustomH(String(img.naturalHeight));
         await bridge.updateSettings({ calibration: autoCal });
-        onShowToast(`已导入 ${img.naturalWidth}×${img.naturalHeight} 游戏截图，可直接拖动三个金框对准卡片标题`);
+        onShowToast(
+          `已导入 ${img.naturalWidth}×${img.naturalHeight} 游戏截图，可直接拖动三个金框对准卡片标题`
+        );
       };
       img.src = dataUrl;
     };
@@ -104,246 +244,895 @@ export const CalibrationView: React.FC<Props> = ({ settings, connection, db, bri
     }
   };
 
+  const handleSyncGlobalStats = async () => {
+    if (!bridge.syncGlobalStats || syncingStats) return;
+    setSyncingStats(true);
+    try {
+      const res = await bridge.syncGlobalStats();
+      setLastSyncNote(res.message || res.error || null);
+      onShowToast(res.message || res.error || (res.ok ? '已更新全服胜率' : '更新失败'));
+    } finally {
+      setSyncingStats(false);
+    }
+  };
+
+  const handleResetDefaults = async () => {
+    const fresh = createDefaultSettings();
+    await bridge.updateSettings({
+      ...fresh,
+      // Keep user's tuned screen calibration box & game dir intact
+      calibration: settings.calibration,
+      customGameDir: settings.customGameDir,
+    });
+    onShowToast('已恢复全部默认偏好、马匹规则、快捷键与安全设置（保留当前屏幕校准框）');
+  };
+
+  const tabs: Array<{ id: SettingsSubTab; label: string; icon: React.ReactNode }> = [
+    { id: 'general', label: '常规与安全', icon: <ShieldCheck size={14} /> },
+    { id: 'horse', label: '马匹与播报', icon: <MessageSquare size={14} /> },
+    { id: 'overlay', label: '快捷键与悬浮窗', icon: <Keyboard size={14} /> },
+    { id: 'calibration', label: '屏幕框选校准', icon: <Crosshair size={14} /> },
+    { id: 'client', label: '客户端与数据', icon: <Database size={14} /> },
+  ];
+
+  const snapshotTimeText = db.globalStatsMeta?.snapshotAt
+    ? db.globalStatsMeta.snapshotAt.slice(0, 16).replace('T', ' ')
+    : '内置离线版';
+
   return (
     <div className="stack">
-      {/* Visual Calibration Panel */}
-      <div className="panel">
-        <div className="panel-header">
-          <div>
-            <div className="panel-title">
-              <Crosshair size={16} color="var(--gold-bright)" />
-              可视化三选一卡片区域校准（全分辨率自适应）
-            </div>
-            <div className="panel-subtitle" style={{ marginTop: 3 }}>
-              拖动金色识别框居中对准游戏内 3 张海克斯符文的「中文标题行」，拖动右下角白点缩放；坐标以百分比保存，支持任意屏幕分辨率。
-            </div>
-          </div>
+      {/* 5-Group Sub-Tab Bar */}
+      <div className="settings-tabs" role="tablist" aria-label="设置分组">
+        {tabs.map((item) => (
+          <button
+            key={item.id}
+            type="button"
+            role="tab"
+            aria-selected={activeSubTab === item.id}
+            className={`settings-tab-btn ${activeSubTab === item.id ? 'active' : ''}`}
+            onClick={() => setActiveSubTab(item.id)}
+          >
+            {item.icon}
+            <span>{item.label}</span>
+          </button>
+        ))}
 
-          <div className="row-wrap">
-            <input
-              ref={fileInputRef}
-              type="file"
-              accept="image/*"
-              style={{ display: 'none' }}
-              onChange={handleUploadScreenshot}
-            />
-            <button
-              className="btn btn-secondary btn-sm"
-              onClick={() => fileInputRef.current?.click()}
-            >
-              <Upload size={14} />
-              导入游戏截图校准
-            </button>
-            <button className="btn btn-secondary btn-sm" onClick={handleCaptureLive}>
-              <Camera size={14} />
-              截取当前屏幕
-            </button>
-            {bridge.isElectron && (
-              <button
-                className="btn btn-primary btn-sm"
-                onClick={() => bridge.openCalibrationOverlay()}
-              >
-                <Maximize2 size={14} />
-                全屏覆盖真机校准
-              </button>
-            )}
-          </div>
-        </div>
-
-        {/* Resolution Presets + Custom Resolution */}
-        <div className="row-wrap" style={{ marginBottom: 12 }}>
-          {RESOLUTION_PRESETS.map((p) => (
-            <button
-              key={p.id}
-              className={`btn btn-sm ${
-                settings.calibration.presetName === p.label ? 'btn-primary' : 'btn-subtle'
-              }`}
-              onClick={() => applyPreset(p.width, p.height, p.label)}
-            >
-              {p.label}
-            </button>
-          ))}
-          <div className="row" style={{ gap: 6, marginLeft: 'auto' }}>
-            <input
-              className="input-field mono"
-              style={{ width: 76, padding: '4px 8px', fontSize: 12 }}
-              value={customW}
-              onChange={(e) => setCustomW(e.target.value)}
-              aria-label="自定义宽度"
-            />
-            <span style={{ color: 'var(--text-muted)' }}>×</span>
-            <input
-              className="input-field mono"
-              style={{ width: 76, padding: '4px 8px', fontSize: 12 }}
-              value={customH}
-              onChange={(e) => setCustomH(e.target.value)}
-              aria-label="自定义高度"
-            />
-            <button
-              className="btn btn-secondary btn-sm"
-              onClick={() => {
-                const w = Math.max(800, Number(customW) || 1920);
-                const h = Math.max(600, Number(customH) || 1080);
-                void applyPreset(w, h, `自定义 (${w}×${h})`);
-              }}
-            >
-              按此分辨率生成框
-            </button>
-            {bgImage && (
-              <button className="btn btn-subtle btn-sm" onClick={() => setBgImage(null)}>
-                <RotateCcw size={13} />
-                还原参考图
-              </button>
-            )}
-          </div>
-        </div>
-
-        <CalibrationCanvas
-          slots={settings.calibration.slots}
-          referenceWidth={settings.calibration.referenceWidth}
-          referenceHeight={settings.calibration.referenceHeight}
-          backgroundImageUrl={bgImage}
-          onChange={handleSlotsChange}
-        />
-
-        {/* Coordinate Readout */}
-        <div className="grid-3" style={{ marginTop: 12 }}>
-          {settings.calibration.slots.map((rect, idx) => {
-            const px = normalizedToPixels(
-              rect,
-              settings.calibration.referenceWidth,
-              settings.calibration.referenceHeight
-            );
-            return (
-              <div key={idx} className="build-item-row" style={{ justifyContent: 'space-between' }}>
-                <span style={{ fontSize: 12.5, fontWeight: 700, color: 'var(--gold-bright)' }}>
-                  卡槽 {idx + 1}
-                </span>
-                <span className="mono" style={{ fontSize: 11.5, color: 'var(--text-secondary)' }}>
-                  ({px.x}, {px.y}) {px.width}×{px.height}px
-                </span>
-              </div>
-            );
-          })}
-        </div>
+        {settings.strictReadOnlyMode && (
+          <span className="tag-chip good" style={{ marginLeft: 'auto' }}>
+            <Lock size={11} /> 纯只读安全模式已开启
+          </span>
+        )}
       </div>
 
-      {/* Bottom 2-Column: Overlay & Hotkeys + Fuzzy OCR Live Tester */}
-      <div className="grid-2">
+      {/* 1. General & Safety */}
+      {activeSubTab === 'general' && (
         <div className="panel">
           <div className="panel-header">
-            <div className="panel-title">
-              <Sliders size={16} color="var(--teal)" />
-              悬浮窗与快捷键设置
+            <div>
+              <div className="panel-title">
+                <Settings size={16} color="var(--gold-bright)" />
+                常规偏好、托盘常驻与安全总开关
+              </div>
+              <div className="panel-subtitle" style={{ marginTop: 3 }}>
+                所有设置即时自动保存到本地，无需重启客户端；默认零模拟按键、不读游戏内存、不注入 DLL。
+              </div>
             </div>
+            <button className="btn btn-subtle btn-sm" onClick={() => void handleResetDefaults()}>
+              <RotateCcw size={13} />
+              恢复默认设置
+            </button>
           </div>
 
-          <div className="stack" style={{ gap: 12 }}>
-            <div className="row" style={{ justifyContent: 'space-between' }}>
-              <div>
-                <div style={{ fontSize: 13, fontWeight: 600 }}>触发截屏识别快捷键</div>
-                <div style={{ fontSize: 11.5, color: 'var(--text-muted)' }}>
-                  游戏弹出三选一时按下即刻识别并置顶评分
-                </div>
-              </div>
-              <input
-                className="input-field mono"
-                style={{ width: 120, textAlign: 'center' }}
-                value={settings.scanHotkey}
-                onChange={(e) => bridge.updateSettings({ scanHotkey: e.target.value })}
-              />
-            </div>
-
-            <div className="row" style={{ justifyContent: 'space-between' }}>
-              <div>
-                <div style={{ fontSize: 13, fontWeight: 600 }}>显隐桌面悬浮窗快捷键</div>
-                <div style={{ fontSize: 11.5, color: 'var(--text-muted)' }}>
-                  一键快速收起或呼出游戏旁悬浮窗
-                </div>
-              </div>
-              <input
-                className="input-field mono"
-                style={{ width: 120, textAlign: 'center' }}
-                value={settings.toggleOverlayHotkey}
-                onChange={(e) => bridge.updateSettings({ toggleOverlayHotkey: e.target.value })}
-              />
-            </div>
-
-            <div className="row" style={{ justifyContent: 'space-between' }}>
-              <div>
-                <div style={{ fontSize: 13, fontWeight: 600 }}>发送上/下等马到聊天框快捷键</div>
-                <div style={{ fontSize: 11.5, color: 'var(--text-muted)' }}>
-                  选人阶段直发 LCU 聊天室，对局内按下无需切屏直接输入聊天框
-                </div>
-              </div>
-              <input
-                className="input-field mono"
-                style={{ width: 120, textAlign: 'center' }}
-                value={settings.chatSendHotkey || 'Alt+G'}
-                onChange={(e) => bridge.updateSettings({ chatSendHotkey: e.target.value })}
-              />
-            </div>
-
-            <div className="row" style={{ justifyContent: 'space-between' }}>
-              <div>
-                <div style={{ fontSize: 13, fontWeight: 600 }}>悬浮窗贴边方向</div>
-                <div style={{ fontSize: 11.5, color: 'var(--text-muted)' }}>
-                  建议避开小地图一侧（默认右侧偏中上）
+          <div className="stack" style={{ gap: 10 }}>
+            {/* Theme */}
+            <div className="settings-row">
+              <div className="settings-row-info">
+                <div className="settings-row-title">外观主题</div>
+                <div className="settings-row-desc">
+                  主窗口支持暖白宣纸浅色与暗金深色一键切换（桌面游戏悬浮窗始终保持高对比半透明暗底）。
                 </div>
               </div>
               <div className="segmented">
                 <button
-                  className={settings.overlaySide === 'left' ? 'active' : ''}
-                  onClick={() => bridge.updateSettings({ overlaySide: 'left' })}
+                  type="button"
+                  className={settings.theme !== 'dark' ? 'active' : ''}
+                  onClick={() => void bridge.updateSettings({ theme: 'light' })}
                 >
-                  左侧贴边
+                  <Sun size={13} style={{ marginRight: 4, verticalAlign: '-2px' }} />
+                  暖白浅色
                 </button>
                 <button
-                  className={settings.overlaySide === 'right' ? 'active' : ''}
-                  onClick={() => bridge.updateSettings({ overlaySide: 'right' })}
+                  type="button"
+                  className={settings.theme === 'dark' ? 'active' : ''}
+                  onClick={() => void bridge.updateSettings({ theme: 'dark' })}
                 >
-                  右侧贴边
+                  <Moon size={13} style={{ marginRight: 4, verticalAlign: '-2px' }} />
+                  暗金深色
                 </button>
               </div>
             </div>
 
-            <div className="row" style={{ justifyContent: 'space-between' }}>
-              <div>
-                <div style={{ fontSize: 13, fontWeight: 600 }}>
-                  悬浮窗不透明度（{Math.round(settings.overlayOpacity * 100)}%）
+            {/* Strict Read-Only Safety Master Switch */}
+            <div
+              className="settings-row"
+              style={{
+                borderColor: settings.strictReadOnlyMode
+                  ? 'rgba(31, 122, 83, 0.45)'
+                  : 'var(--border-subtle)',
+                background: settings.strictReadOnlyMode ? 'var(--emerald-soft)' : 'var(--bg-inset)',
+              }}
+            >
+              <div className="settings-row-info">
+                <div className="settings-row-title">
+                  <ShieldCheck size={15} color="var(--emerald)" />
+                  纯只读安全总开关（最高防风控档）
                 </div>
-              </div>
-              <input
-                type="range"
-                min={65}
-                max={100}
-                value={Math.round(settings.overlayOpacity * 100)}
-                onChange={(e) =>
-                  bridge.updateSettings({ overlayOpacity: Number(e.target.value) / 100 })
-                }
-                style={{ width: 140, accentColor: 'var(--gold)' }}
-              />
-            </div>
-
-            <div className="row" style={{ justifyContent: 'space-between' }}>
-              <div>
-                <div style={{ fontSize: 13, fontWeight: 600 }}>鼠标穿透锁定（{settings.toggleClickThroughHotkey}）</div>
-                <div style={{ fontSize: 11.5, color: 'var(--text-muted)' }}>
-                  开启后鼠标点击悬浮窗不会误触抢焦点
+                <div className="settings-row-desc">
+                  开启后彻底锁定一切 LCU 写操作（禁用选人聊天室直发，改为 100% 剪贴板复制）并强制关闭后台定时 OCR，仅保留只读查询与手动按键识别。
                 </div>
               </div>
               <button
-                className={`btn btn-sm ${settings.overlayClickThrough ? 'btn-emerald' : 'btn-secondary'}`}
-                onClick={() => bridge.setOverlayClickThrough(!settings.overlayClickThrough)}
+                type="button"
+                className={`btn btn-sm ${
+                  settings.strictReadOnlyMode ? 'btn-emerald' : 'btn-secondary'
+                }`}
+                onClick={async () => {
+                  const next = !settings.strictReadOnlyMode;
+                  await bridge.updateSettings({
+                    strictReadOnlyMode: next,
+                    ...(next ? { autoScanEnabled: false } : {}),
+                  });
+                  onShowToast(
+                    next
+                      ? '已开启纯只读安全模式：所有 LCU 写请求与后台自动 OCR 已锁定'
+                      : '已切换为标准只读模式（允许选人聊天室 LCU 限流直发）'
+                  );
+                }}
               >
-                {settings.overlayClickThrough ? '已开启穿透' : '正常可点击'}
+                {settings.strictReadOnlyMode ? '已开启（纯只读）' : '当前：标准模式'}
+              </button>
+            </div>
+
+            {/* Auto-show overlay on match */}
+            <div className="settings-row">
+              <div className="settings-row-info">
+                <div className="settings-row-title">选人 / 开局自动呼出游戏旁悬浮窗</div>
+                <div className="settings-row-desc">
+                  检测到进入选人阶段或 2999 实战读条完成时，自动以非抢焦方式展开悬浮窗；手动隐藏后本局不会反复打扰。
+                </div>
+              </div>
+              <button
+                type="button"
+                className={`btn btn-sm ${
+                  settings.autoShowOverlayOnMatch ? 'btn-primary' : 'btn-secondary'
+                }`}
+                onClick={() =>
+                  void bridge.updateSettings({
+                    autoShowOverlayOnMatch: !settings.autoShowOverlayOnMatch,
+                  })
+                }
+              >
+                {settings.autoShowOverlayOnMatch ? '已开启' : '已关闭'}
+              </button>
+            </div>
+
+            {/* Minimize to system tray */}
+            <div className="settings-row">
+              <div className="settings-row-info">
+                <div className="settings-row-title">关闭主窗口时最小化到右下角托盘</div>
+                <div className="settings-row-desc">
+                  开启后点右上角关闭按钮将缩入 Windows 系统托盘继续低占用监听 WeGame 选人，不占任务栏；右键托盘图标选「退出 HexPilot」即可彻底关闭。
+                </div>
+              </div>
+              <button
+                type="button"
+                className={`btn btn-sm ${settings.minimizeToTray ? 'btn-primary' : 'btn-secondary'}`}
+                onClick={() =>
+                  void bridge.updateSettings({ minimizeToTray: !settings.minimizeToTray })
+                }
+              >
+                {settings.minimizeToTray ? '已开启（常驻托盘）' : '直接退出'}
+              </button>
+            </div>
+
+            {/* Launch at Windows startup */}
+            <div className="settings-row">
+              <div className="settings-row-info">
+                <div className="settings-row-title">
+                  <Power size={14} color="var(--gold-bright)" />
+                  开机自动启动（随 Windows 启动）
+                </div>
+                <div className="settings-row-desc">
+                  开启后随 Windows 开机自启；若同时开启「关闭时最小化到托盘」，开机时将自动静默缩入右下角托盘待机，开游戏即用。
+                </div>
+              </div>
+              <button
+                type="button"
+                className={`btn btn-sm ${
+                  settings.launchAtStartup ? 'btn-primary' : 'btn-secondary'
+                }`}
+                onClick={async () => {
+                  const next = !settings.launchAtStartup;
+                  await bridge.updateSettings({ launchAtStartup: next });
+                  onShowToast(
+                    next
+                      ? '已开启开机自动启动（Windows 打包客户端即时写入登录启动项）'
+                      : '已关闭开机自动启动'
+                  );
+                }}
+              >
+                {settings.launchAtStartup ? '已开启自启' : '已关闭'}
               </button>
             </div>
           </div>
         </div>
+      )}
 
-        {/* Offline OCR Fuzzy Matcher Live Playground + Offline Data Meta */}
+      {/* 2. Horse Tiers & Chat Broadcast */}
+      {activeSubTab === 'horse' && (
         <div className="stack">
+          <div className="panel">
+            <div className="panel-header">
+              <div>
+                <div className="panel-title">
+                  <MessageSquare size={16} color="var(--gold-bright)" />
+                  自定义马匹称呼与分数线（4 档 + 隐身马）
+                </div>
+                <div className="panel-subtitle" style={{ marginTop: 3 }}>
+                  自由修改界面和原版聊天播报里的 4 档称呼与分数阈值（10~99 分），修改立即生效，可一键恢复默认。
+                </div>
+              </div>
+              <button
+                type="button"
+                className="btn btn-subtle btn-sm"
+                onClick={() => void handleResetHorseRules()}
+              >
+                <RotateCcw size={13} />
+                恢复默认称呼与分数线
+              </button>
+            </div>
+
+            <div className="stack" style={{ gap: 8 }}>
+              {/* Top tier */}
+              <div className="settings-row" style={{ padding: '9px 12px' }}>
+                <div className="row" style={{ gap: 10, flex: 1 }}>
+                  <span className="horse-badge top" style={{ minWidth: 74, justifyContent: 'center' }}>
+                    ★ {horseRules.labels.top}
+                  </span>
+                  <input
+                    className="input-field"
+                    style={{ width: 130, fontSize: 12.5, padding: '4px 8px' }}
+                    maxLength={8}
+                    value={labelDrafts.top}
+                    aria-label="最高档称呼"
+                    onChange={(e) => handleLabelChange('top', e.target.value)}
+                  />
+                  <span style={{ fontSize: 12, color: 'var(--text-muted)' }}>
+                    强力大腿档（≥ 分数线）
+                  </span>
+                </div>
+                <div className="row mono" style={{ gap: 6, fontSize: 12 }}>
+                  <span>≥</span>
+                  <input
+                    type="number"
+                    min={55}
+                    max={95}
+                    className="input-field mono"
+                    style={{ width: 64, padding: '4px 8px', textAlign: 'center', fontSize: 12.5 }}
+                    aria-label="上等马最低分数线"
+                    value={thresholdDrafts.topMin}
+                    onChange={(e) =>
+                      setThresholdDrafts((prev) => ({ ...prev, topMin: e.target.value }))
+                    }
+                    onBlur={() => handleThresholdCommit('topMin', thresholdDrafts.topMin)}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter') handleThresholdCommit('topMin', thresholdDrafts.topMin);
+                    }}
+                  />
+                  <span>分</span>
+                </div>
+              </div>
+
+              {/* Mid tier */}
+              <div className="settings-row" style={{ padding: '9px 12px' }}>
+                <div className="row" style={{ gap: 10, flex: 1 }}>
+                  <span className="horse-badge mid" style={{ minWidth: 74, justifyContent: 'center' }}>
+                    {horseRules.labels.mid}
+                  </span>
+                  <input
+                    className="input-field"
+                    style={{ width: 130, fontSize: 12.5, padding: '4px 8px' }}
+                    maxLength={8}
+                    value={labelDrafts.mid}
+                    aria-label="中等档称呼"
+                    onChange={(e) => handleLabelChange('mid', e.target.value)}
+                  />
+                  <span style={{ fontSize: 12, color: 'var(--text-muted)' }}>
+                    正常发挥档（{horseRules.thresholds.midMin} ~ {horseRules.thresholds.topMin - 1} 分）
+                  </span>
+                </div>
+                <div className="row mono" style={{ gap: 6, fontSize: 12 }}>
+                  <span>≥</span>
+                  <input
+                    type="number"
+                    min={30}
+                    max={horseRules.thresholds.topMin - 5}
+                    className="input-field mono"
+                    style={{ width: 64, padding: '4px 8px', textAlign: 'center', fontSize: 12.5 }}
+                    aria-label="中等马最低分数线"
+                    value={thresholdDrafts.midMin}
+                    onChange={(e) =>
+                      setThresholdDrafts((prev) => ({ ...prev, midMin: e.target.value }))
+                    }
+                    onBlur={() => handleThresholdCommit('midMin', thresholdDrafts.midMin)}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter') handleThresholdCommit('midMin', thresholdDrafts.midMin);
+                    }}
+                  />
+                  <span>分</span>
+                </div>
+              </div>
+
+              {/* Lower tier */}
+              <div className="settings-row" style={{ padding: '9px 12px' }}>
+                <div className="row" style={{ gap: 10, flex: 1 }}>
+                  <span
+                    className="horse-badge lower"
+                    style={{ minWidth: 74, justifyContent: 'center' }}
+                  >
+                    {horseRules.labels.lower}
+                  </span>
+                  <input
+                    className="input-field"
+                    style={{ width: 130, fontSize: 12.5, padding: '4px 8px' }}
+                    maxLength={8}
+                    value={labelDrafts.lower}
+                    aria-label="偏弱档称呼"
+                    onChange={(e) => handleLabelChange('lower', e.target.value)}
+                  />
+                  <span style={{ fontSize: 12, color: 'var(--text-muted)' }}>
+                    状态起伏档（{horseRules.thresholds.lowerMin} ~ {horseRules.thresholds.midMin - 1} 分）
+                  </span>
+                </div>
+                <div className="row mono" style={{ gap: 6, fontSize: 12 }}>
+                  <span>≥</span>
+                  <input
+                    type="number"
+                    min={15}
+                    max={horseRules.thresholds.midMin - 5}
+                    className="input-field mono"
+                    style={{ width: 64, padding: '4px 8px', textAlign: 'center', fontSize: 12.5 }}
+                    aria-label="下等马最低分数线"
+                    value={thresholdDrafts.lowerMin}
+                    onChange={(e) =>
+                      setThresholdDrafts((prev) => ({ ...prev, lowerMin: e.target.value }))
+                    }
+                    onBlur={() => handleThresholdCommit('lowerMin', thresholdDrafts.lowerMin)}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter') {
+                        handleThresholdCommit('lowerMin', thresholdDrafts.lowerMin);
+                      }
+                    }}
+                  />
+                  <span>分</span>
+                </div>
+              </div>
+
+              {/* Bottom tier */}
+              <div className="settings-row" style={{ padding: '9px 12px' }}>
+                <div className="row" style={{ gap: 10, flex: 1 }}>
+                  <span
+                    className="horse-badge bottom"
+                    style={{ minWidth: 74, justifyContent: 'center' }}
+                  >
+                    ▼ {horseRules.labels.bottom}
+                  </span>
+                  <input
+                    className="input-field"
+                    style={{ width: 130, fontSize: 12.5, padding: '4px 8px' }}
+                    maxLength={8}
+                    value={labelDrafts.bottom}
+                    aria-label="垫底档称呼"
+                    onChange={(e) => handleLabelChange('bottom', e.target.value)}
+                  />
+                  <span style={{ fontSize: 12, color: 'var(--text-muted)' }}>
+                    连败/低胜率重点关注档
+                  </span>
+                </div>
+                <span className="mono" style={{ fontSize: 12, fontWeight: 700, color: 'var(--coral)' }}>
+                  &lt; {horseRules.thresholds.lowerMin} 分
+                </span>
+              </div>
+
+              {/* Unknown tier */}
+              <div className="settings-row" style={{ padding: '9px 12px' }}>
+                <div className="row" style={{ gap: 10, flex: 1 }}>
+                  <span
+                    className="horse-badge unknown"
+                    style={{ minWidth: 74, justifyContent: 'center' }}
+                  >
+                    {horseRules.labels.unknown}
+                  </span>
+                  <input
+                    className="input-field"
+                    style={{ width: 130, fontSize: 12.5, padding: '4px 8px' }}
+                    maxLength={8}
+                    value={labelDrafts.unknown}
+                    aria-label="隐藏战绩称呼"
+                    onChange={(e) => handleLabelChange('unknown', e.target.value)}
+                  />
+                  <span style={{ fontSize: 12, color: 'var(--text-muted)' }}>
+                    战绩隐私隐藏或无近期对局记录
+                  </span>
+                </div>
+                <span className="mono" style={{ fontSize: 12, color: 'var(--text-muted)' }}>
+                  0 场 / 隐藏
+                </span>
+              </div>
+            </div>
+          </div>
+
+          <div className="panel">
+            <div className="panel-header">
+              <div>
+                <div className="panel-title">
+                  <ShieldCheck size={16} color="var(--emerald)" />
+                  默认战力播报偏好（与选人页实时双向同步）
+                </div>
+                <div className="panel-subtitle" style={{ marginTop: 3 }}>
+                  界面自己看始终使用上方自定义马匹称呼；关闭「文明防举报文案」后，聊天播报也会同步使用你自定义的 4 档称呼。
+                </div>
+              </div>
+            </div>
+
+            <div className="stack" style={{ gap: 10 }}>
+              <div className="settings-row">
+                <div className="settings-row-info">
+                  <div className="settings-row-title">默认播报范围</div>
+                  <div className="settings-row-desc">
+                    选择按下 <strong>{settings.chatSendHotkey || 'PageDown'}</strong> 或点击播报时默认包含的阵营。
+                  </div>
+                </div>
+                <div className="segmented">
+                  {(
+                    [
+                      ['both', '敌我双方'],
+                      ['allies', '仅我方'],
+                      ['enemies', '仅敌方'],
+                    ] as const
+                  ).map(([val, label]) => (
+                    <button
+                      key={val}
+                      type="button"
+                      className={horseChat.scope === val ? 'active' : ''}
+                      onClick={() => void updateHorseChat({ scope: val })}
+                    >
+                      {label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              <div className="settings-row">
+                <div className="settings-row-info">
+                  <div className="settings-row-title">默认播报格式</div>
+                  <div className="settings-row-desc">
+                    精简模式只报双方最强/最弱（1~2 行防刷屏），全队明细按档位列出 5 人概览（最多 4 行）。
+                  </div>
+                </div>
+                <div className="segmented">
+                  <button
+                    type="button"
+                    className={horseChat.detail === 'summary' ? 'active' : ''}
+                    onClick={() => void updateHorseChat({ detail: 'summary' })}
+                  >
+                    精简({horseRules.labels.top}/{horseRules.labels.bottom})
+                  </button>
+                  <button
+                    type="button"
+                    className={horseChat.detail === 'full' ? 'active' : ''}
+                    onClick={() => void updateHorseChat({ detail: 'full' })}
+                  >
+                    全队明细
+                  </button>
+                </div>
+              </div>
+
+              <div className="settings-row">
+                <div className="settings-row-info">
+                  <div className="settings-row-title">文明防举报文案（强烈推荐开启）</div>
+                  <div className="settings-row-desc">
+                    发往聊天框时将敏感称呼柔和替换为「核心大腿 / 状态起伏 / 状态低迷」，大幅降低国服言语举报禁言风险；关闭后将输出上方自定义称呼。
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  className={`btn btn-sm ${horseChat.polite ? 'btn-emerald' : 'btn-secondary'}`}
+                  onClick={() => void updateHorseChat({ polite: !horseChat.polite })}
+                >
+                  {horseChat.polite
+                    ? '已开启（文明版）'
+                    : `自定义/原版（${horseRules.labels.top}/${horseRules.labels.bottom}）`}
+                </button>
+              </div>
+
+              <div className="settings-row">
+                <div className="settings-row-info">
+                  <div className="settings-row-title">仅报英雄名（不点名玩家 ID）</div>
+                  <div className="settings-row-desc">
+                    开启后只显示英雄名（如「金克丝 胜率72%」），隐藏队友/对手的召唤师 ID，更体面且减少引战。
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  className={`btn btn-sm ${horseChat.anonymous ? 'btn-primary' : 'btn-secondary'}`}
+                  onClick={() => void updateHorseChat({ anonymous: !horseChat.anonymous })}
+                >
+                  {horseChat.anonymous ? '仅报英雄名' : '含玩家 ID'}
+                </button>
+              </div>
+
+              <div>
+                <div
+                  style={{
+                    fontSize: 12,
+                    fontWeight: 700,
+                    color: 'var(--text-secondary)',
+                    marginBottom: 6,
+                  }}
+                >
+                  实时播报输出预览（共 {previewLines.length} 行）
+                </div>
+                <div className="horse-preview-box">
+                  {previewLines.join('\n') || '暂无预览数据'}
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* 3. Hotkeys & Overlay */}
+      {activeSubTab === 'overlay' && (
+        <div className="grid-2">
+          <div className="panel">
+            <div className="panel-header">
+              <div>
+                <div className="panel-title">
+                  <Keyboard size={16} color="var(--gold-bright)" />
+                  全局快捷键（点击即可录键）
+                </div>
+                <div className="panel-subtitle" style={{ marginTop: 3 }}>
+                  点击下方按钮后直接按下键盘组合键；为防与技能冲突，字母/数字键必须搭配 Alt 或 Ctrl。
+                </div>
+              </div>
+            </div>
+
+            <div className="stack" style={{ gap: 10 }}>
+              <div className="settings-row">
+                <div className="settings-row-info">
+                  <div className="settings-row-title">触发截屏识别海克斯</div>
+                  <div className="settings-row-desc">三选一弹窗出现时手动按此键极速识别评分</div>
+                </div>
+                <HotkeyRecorder
+                  value={settings.scanHotkey}
+                  defaultValue={DEFAULTS.scanHotkey}
+                  ariaLabel="触发截屏识别快捷键"
+                  onChange={(accel) => {
+                    void bridge.updateSettings({ scanHotkey: accel });
+                    onShowToast(`已绑定截屏识别快捷键：${accel}`);
+                  }}
+                />
+              </div>
+
+              <div className="settings-row">
+                <div className="settings-row-info">
+                  <div className="settings-row-title">敌我战力播报（零模拟按键）</div>
+                  <div className="settings-row-desc">
+                    默认 PageDown 远离技能区：选人直发 LCU / 局内静默复制剪贴板
+                  </div>
+                </div>
+                <HotkeyRecorder
+                  value={settings.chatSendHotkey || DEFAULTS.chatSendHotkey}
+                  defaultValue={DEFAULTS.chatSendHotkey}
+                  ariaLabel="战力播报快捷键"
+                  onChange={(accel) => {
+                    void bridge.updateSettings({ chatSendHotkey: accel });
+                    onShowToast(`已绑定战力播报快捷键：${accel}`);
+                  }}
+                />
+              </div>
+
+              <div className="settings-row">
+                <div className="settings-row-info">
+                  <div className="settings-row-title">显隐桌面悬浮窗</div>
+                  <div className="settings-row-desc">一键快速收起或呼出游戏旁悬浮窗</div>
+                </div>
+                <HotkeyRecorder
+                  value={settings.toggleOverlayHotkey}
+                  defaultValue={DEFAULTS.toggleOverlayHotkey}
+                  ariaLabel="显隐悬浮窗快捷键"
+                  onChange={(accel) => {
+                    void bridge.updateSettings({ toggleOverlayHotkey: accel });
+                    onShowToast(`已绑定显隐悬浮窗快捷键：${accel}`);
+                  }}
+                />
+              </div>
+
+              <div className="settings-row">
+                <div className="settings-row-info">
+                  <div className="settings-row-title">悬浮窗鼠标穿透锁定</div>
+                  <div className="settings-row-desc">开启穿透后团战鼠标滑过悬浮窗完全不会误触</div>
+                </div>
+                <HotkeyRecorder
+                  value={settings.toggleClickThroughHotkey}
+                  defaultValue={DEFAULTS.toggleClickThroughHotkey}
+                  ariaLabel="鼠标穿透锁定快捷键"
+                  onChange={(accel) => {
+                    void bridge.updateSettings({ toggleClickThroughHotkey: accel });
+                    onShowToast(`已绑定鼠标穿透快捷键：${accel}`);
+                  }}
+                />
+              </div>
+            </div>
+          </div>
+
+          <div className="panel">
+            <div className="panel-header">
+              <div className="panel-title">
+                <Sliders size={16} color="var(--teal)" />
+                悬浮窗外观与低频 OCR 策略
+              </div>
+            </div>
+
+            <div className="stack" style={{ gap: 10 }}>
+              <div className="settings-row">
+                <div className="settings-row-info">
+                  <div className="settings-row-title">悬浮窗贴边方向</div>
+                  <div className="settings-row-desc">默认右侧偏中上，自动避开右下角小地图</div>
+                </div>
+                <div className="segmented">
+                  <button
+                    type="button"
+                    className={settings.overlaySide === 'left' ? 'active' : ''}
+                    onClick={() => void bridge.updateSettings({ overlaySide: 'left' })}
+                  >
+                    左侧贴边
+                  </button>
+                  <button
+                    type="button"
+                    className={settings.overlaySide === 'right' ? 'active' : ''}
+                    onClick={() => void bridge.updateSettings({ overlaySide: 'right' })}
+                  >
+                    右侧贴边
+                  </button>
+                </div>
+              </div>
+
+              <div className="settings-row">
+                <div className="settings-row-info">
+                  <div className="settings-row-title">
+                    悬浮窗不透明度（{Math.round(settings.overlayOpacity * 100)}%）
+                  </div>
+                  <div className="settings-row-desc">拖动调节游戏内覆盖透明度（65% ~ 100%）</div>
+                </div>
+                <input
+                  type="range"
+                  min={65}
+                  max={100}
+                  value={Math.round(settings.overlayOpacity * 100)}
+                  onChange={(e) =>
+                    void bridge.updateSettings({ overlayOpacity: Number(e.target.value) / 100 })
+                  }
+                  style={{ width: 130, accentColor: 'var(--gold)' }}
+                  aria-label="悬浮窗不透明度"
+                />
+              </div>
+
+              <div className="settings-row">
+                <div className="settings-row-info">
+                  <div className="settings-row-title">当前鼠标穿透状态</div>
+                  <div className="settings-row-desc">
+                    也可随时按 <strong>{settings.toggleClickThroughHotkey}</strong> 切换
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  className={`btn btn-sm ${
+                    settings.overlayClickThrough ? 'btn-emerald' : 'btn-secondary'
+                  }`}
+                  onClick={() => void bridge.setOverlayClickThrough(!settings.overlayClickThrough)}
+                >
+                  {settings.overlayClickThrough ? '已开启穿透' : '正常可点击'}
+                </button>
+              </div>
+
+              <div className="settings-row">
+                <div className="settings-row-info">
+                  <div className="settings-row-title">局内后台自动 OCR 检测（可选）</div>
+                  <div className="settings-row-desc">
+                    {settings.strictReadOnlyMode
+                      ? '已因「纯只读安全总开关」锁定关闭；推荐日常直接手动按 Alt+F 零噪音触发。'
+                      : '默认关闭以减少后台进程唤起；开启后配合画面 SHA-1 去重，仅三选一画面变化时才调用 WinRT OCR。'}
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  disabled={settings.strictReadOnlyMode}
+                  className={`btn btn-sm ${
+                    settings.autoScanEnabled && !settings.strictReadOnlyMode
+                      ? 'btn-primary'
+                      : 'btn-secondary'
+                  }`}
+                  onClick={() =>
+                    void bridge.updateSettings({ autoScanEnabled: !settings.autoScanEnabled })
+                  }
+                >
+                  {settings.strictReadOnlyMode
+                    ? '已锁定关闭'
+                    : settings.autoScanEnabled
+                      ? '自动检测：开'
+                      : '手动按键（推荐）'}
+                </button>
+              </div>
+
+              {settings.autoScanEnabled && !settings.strictReadOnlyMode && (
+                <div className="settings-row">
+                  <div className="settings-row-info">
+                    <div className="settings-row-title">自动 OCR 检测间隔</div>
+                    <div className="settings-row-desc">下限 4.5 秒，且画面未变化时直接跳过不耗 CPU</div>
+                  </div>
+                  <div className="segmented">
+                    {[
+                      [4500, '4.5 秒'],
+                      [6000, '6 秒'],
+                      [8000, '8 秒'],
+                    ].map(([ms, label]) => (
+                      <button
+                        key={ms}
+                        type="button"
+                        className={settings.autoScanIntervalMs === ms ? 'active' : ''}
+                        onClick={() => void bridge.updateSettings({ autoScanIntervalMs: Number(ms) })}
+                      >
+                        {label}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* 4. Screen Box Calibration & Offline OCR Tester */}
+      {activeSubTab === 'calibration' && (
+        <div className="stack">
+          <div className="panel">
+            <div className="panel-header">
+              <div>
+                <div className="panel-title">
+                  <Crosshair size={16} color="var(--gold-bright)" />
+                  可视化三选一卡片区域校准（全分辨率自适应）
+                </div>
+                <div className="panel-subtitle" style={{ marginTop: 3 }}>
+                  拖动金色识别框居中对准游戏内 3 张海克斯符文的「中文标题行」，拖动右下角白点缩放；坐标以百分比保存，支持任意屏幕分辨率。
+                </div>
+              </div>
+
+              <div className="row-wrap">
+                <input
+                  ref={fileInputRef}
+                  type="file"
+                  accept="image/*"
+                  style={{ display: 'none' }}
+                  onChange={handleUploadScreenshot}
+                />
+                <button
+                  className="btn btn-secondary btn-sm"
+                  onClick={() => fileInputRef.current?.click()}
+                >
+                  <Upload size={14} />
+                  导入游戏截图校准
+                </button>
+                <button className="btn btn-secondary btn-sm" onClick={handleCaptureLive}>
+                  <Camera size={14} />
+                  截取当前屏幕
+                </button>
+                {bridge.isElectron && (
+                  <button
+                    className="btn btn-primary btn-sm"
+                    onClick={() => bridge.openCalibrationOverlay()}
+                  >
+                    <Maximize2 size={14} />
+                    全屏覆盖真机校准
+                  </button>
+                )}
+              </div>
+            </div>
+
+            {/* Resolution Presets + Custom Resolution */}
+            <div className="row-wrap" style={{ marginBottom: 12 }}>
+              {RESOLUTION_PRESETS.map((p) => (
+                <button
+                  key={p.id}
+                  className={`btn btn-sm ${
+                    settings.calibration.presetName === p.label ? 'btn-primary' : 'btn-subtle'
+                  }`}
+                  onClick={() => applyPreset(p.width, p.height, p.label)}
+                >
+                  {p.label}
+                </button>
+              ))}
+              <div className="row" style={{ gap: 6, marginLeft: 'auto' }}>
+                <input
+                  className="input-field mono"
+                  style={{ width: 76, padding: '4px 8px', fontSize: 12 }}
+                  value={customW}
+                  onChange={(e) => setCustomW(e.target.value)}
+                  aria-label="自定义宽度"
+                />
+                <span style={{ color: 'var(--text-muted)' }}>×</span>
+                <input
+                  className="input-field mono"
+                  style={{ width: 76, padding: '4px 8px', fontSize: 12 }}
+                  value={customH}
+                  onChange={(e) => setCustomH(e.target.value)}
+                  aria-label="自定义高度"
+                />
+                <button
+                  className="btn btn-secondary btn-sm"
+                  onClick={() => {
+                    const w = Math.max(800, Number(customW) || 1920);
+                    const h = Math.max(600, Number(customH) || 1080);
+                    void applyPreset(w, h, `自定义 (${w}×${h})`);
+                  }}
+                >
+                  按此分辨率生成框
+                </button>
+                {bgImage && (
+                  <button className="btn btn-subtle btn-sm" onClick={() => setBgImage(null)}>
+                    <RotateCcw size={13} />
+                    还原参考图
+                  </button>
+                )}
+              </div>
+            </div>
+
+            <CalibrationCanvas
+              slots={settings.calibration.slots}
+              referenceWidth={settings.calibration.referenceWidth}
+              referenceHeight={settings.calibration.referenceHeight}
+              backgroundImageUrl={bgImage}
+              onChange={handleSlotsChange}
+            />
+
+            {/* Coordinate Readout */}
+            <div className="grid-3" style={{ marginTop: 12 }}>
+              {settings.calibration.slots.map((rect, idx) => {
+                const px = normalizedToPixels(
+                  rect,
+                  settings.calibration.referenceWidth,
+                  settings.calibration.referenceHeight
+                );
+                return (
+                  <div
+                    key={idx}
+                    className="build-item-row"
+                    style={{ justifyContent: 'space-between' }}
+                  >
+                    <span style={{ fontSize: 12.5, fontWeight: 700, color: 'var(--gold-bright)' }}>
+                      卡槽 {idx + 1}
+                    </span>
+                    <span className="mono" style={{ fontSize: 11.5, color: 'var(--text-secondary)' }}>
+                      ({px.x}, {px.y}) {px.width}×{px.height}px
+                    </span>
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+
           <div className="panel">
             <div className="panel-header">
               <div className="panel-title">
@@ -352,7 +1141,7 @@ export const CalibrationView: React.FC<Props> = ({ settings, connection, db, bri
               </div>
             </div>
             <div style={{ fontSize: 12, color: 'var(--text-secondary)', marginBottom: 8 }}>
-              即使游戏内截屏识别出现错字、多字或白银/黄金噪点，离线字形混淆引擎仍可自动纠偏到官方 244 张海克斯符文：
+              即使游戏内截屏识别出现错字、多字或白银/黄金噪点，离线字形混淆引擎仍可自动纠偏到官方 {db.meta.augmentCount} 张海克斯符文：
             </div>
             <input
               className="input-field"
@@ -366,9 +1155,7 @@ export const CalibrationView: React.FC<Props> = ({ settings, connection, db, bri
               <div className="build-item-row" style={{ justifyContent: 'space-between' }}>
                 <div className="row" style={{ gap: 8 }}>
                   <RarityBadge rarity={ocrMatch.best.augment.rarity} />
-                  <span style={{ fontWeight: 700, fontSize: 14 }}>
-                    {ocrMatch.best.augment.name}
-                  </span>
+                  <span style={{ fontWeight: 700, fontSize: 14 }}>{ocrMatch.best.augment.name}</span>
                 </div>
                 <span className="mono tag-chip good">
                   置信度 {Math.round(ocrMatch.best.confidence * 100)}%
@@ -380,7 +1167,12 @@ export const CalibrationView: React.FC<Props> = ({ settings, connection, db, bri
               </div>
             )}
           </div>
+        </div>
+      )}
 
+      {/* 5. Client Connection & Offline Data + One-Click Online Global Win-Rate Sync */}
+      {activeSubTab === 'client' && (
+        <div className="stack">
           <div className="panel">
             <div className="panel-header">
               <div className="panel-title">
@@ -391,17 +1183,24 @@ export const CalibrationView: React.FC<Props> = ({ settings, connection, db, bri
                 {connection.lcuConnected ? '已连接 LCU' : '等待连接'}
               </span>
             </div>
-            <div style={{ fontSize: 12, color: 'var(--text-secondary)', lineHeight: 1.5, marginBottom: 10 }}>
+            <div
+              style={{
+                fontSize: 12.5,
+                color: 'var(--text-secondary)',
+                lineHeight: 1.55,
+                marginBottom: 10,
+              }}
+            >
               {connection.lcuDiagnostic ||
                 '自动通过国服注册表、盘符 lockfile 与进程参数发现客户端；若安装在自定义位置或权限受限，可在此直接指定《英雄联盟》目录（免管理员权限）。'}
             </div>
-            <div className="row" style={{ gap: 8, marginBottom: 8 }}>
+            <div className="row" style={{ gap: 8 }}>
               <input
                 className="input-field mono"
                 style={{ flex: 1, fontSize: 12 }}
                 placeholder="例如：D:\WeGameApps\英雄联盟\LeagueClient"
                 value={settings.customGameDir || connection.lcuClientPath || ''}
-                onChange={(e) => bridge.updateSettings({ customGameDir: e.target.value })}
+                onChange={(e) => void bridge.updateSettings({ customGameDir: e.target.value })}
               />
               {bridge.isElectron && (
                 <button
@@ -430,28 +1229,83 @@ export const CalibrationView: React.FC<Props> = ({ settings, connection, db, bri
 
           <div className="panel">
             <div className="panel-header">
-              <div className="panel-title">
-                <Database size={16} color="var(--gold-bright)" />
-                离线官方数据包状态
+              <div>
+                <div className="panel-title">
+                  <Database size={16} color="var(--gold-bright)" />
+                  离线官方数据包 & 一键在线更新全服胜率
+                </div>
+                <div className="panel-subtitle" style={{ marginTop: 3 }}>
+                  小版本更新无需重下 .exe：点击右侧按钮直接从公开源 czgreat/aramhex-data 拉取最新国服胜率快照并热生效。
+                </div>
               </div>
-              <span className="tag-chip good">100% 离线可用</span>
+              <div className="row" style={{ gap: 8 }}>
+                <span className="tag-chip good">100% 离线可用</span>
+                <button
+                  type="button"
+                  className="btn btn-primary btn-sm"
+                  disabled={syncingStats}
+                  onClick={() => void handleSyncGlobalStats()}
+                >
+                  <CloudDownload size={14} className={syncingStats ? 'spin' : ''} />
+                  {syncingStats ? '正在同步胜率快照...' : '一键在线更新全服胜率'}
+                </button>
+              </div>
             </div>
-            <div className="row-wrap mono" style={{ fontSize: 12, color: 'var(--text-secondary)' }}>
-              <span>版本 Patch {db.meta.patch}</span>
-              <span>·</span>
-              <span>{db.meta.augmentCount} 海克斯符文</span>
-              <span>·</span>
-              <span>{db.meta.championCount} 英雄</span>
-              <span>·</span>
-              <span>{db.meta.itemCount} 装备</span>
+
+            <div className="grid-3" style={{ marginBottom: 12 }}>
+              <div className="build-item-row" style={{ justifyContent: 'space-between' }}>
+                <span style={{ fontSize: 12, color: 'var(--text-muted)' }}>客户端基础库</span>
+                <span className="mono" style={{ fontWeight: 700 }}>
+                  Patch {db.meta.patch} · {db.meta.augmentCount} 符文
+                </span>
+              </div>
+              <div className="build-item-row" style={{ justifyContent: 'space-between' }}>
+                <span style={{ fontSize: 12, color: 'var(--text-muted)' }}>全服胜率快照</span>
+                <span className="mono" style={{ fontWeight: 700, color: 'var(--emerald)' }}>
+                  {db.globalStatsMeta
+                    ? `Patch ${db.globalStatsMeta.patch} · ${Math.round(
+                        db.globalStatsMeta.validMatches / 10000
+                      ).toLocaleString('zh-CN')} 万场`
+                    : '内建基准'}
+                </span>
+              </div>
+              <div className="build-item-row" style={{ justifyContent: 'space-between' }}>
+                <span style={{ fontSize: 12, color: 'var(--text-muted)' }}>快照更新时间</span>
+                <span className="mono" style={{ fontWeight: 700, fontSize: 11.5 }}>
+                  {snapshotTimeText}
+                </span>
+              </div>
             </div>
-            <div style={{ fontSize: 11.5, color: 'var(--text-muted)', marginTop: 8, lineHeight: 1.55 }}>
-              数据来源于拳头官方 Data Dragon 与 CommunityDragon 简体中文资源；新版本更新时运行{' '}
-              <code className="mono">npm run sync-data</code> 即可一键同步最新海克斯池与数值。
+
+            {lastSyncNote && (
+              <div
+                className="build-item-row"
+                style={{
+                  marginBottom: 10,
+                  borderColor: 'rgba(31, 122, 83, 0.35)',
+                  background: 'var(--emerald-soft)',
+                  fontSize: 12,
+                  color: 'var(--text-primary)',
+                }}
+              >
+                {lastSyncNote}
+              </div>
+            )}
+
+            <div style={{ fontSize: 12, color: 'var(--text-secondary)', lineHeight: 1.65 }}>
+              <div>
+                • 在线同步内置国内友好 CDN 多节点自动容灾（jsDelivr Fastly / Global CDN / GHFast / GitHub Raw），拉取后持久化到本地用户目录并即时热更新，无需重启软件。
+              </div>
+              <div>
+                • 英雄、符文与装备图标及官方中文文案来自拳头 <strong>Data Dragon</strong> 与{' '}
+                <strong>CommunityDragon</strong>；全服海克斯大乱斗真实胜率源自开源项目{' '}
+                <strong>github.com/czgreat/aramhex-data</strong>（遵循{' '}
+                <strong>CC BY-NC 4.0</strong> 非商业共享协议）。
+              </div>
             </div>
           </div>
         </div>
-      </div>
+      )}
     </div>
   );
 };

@@ -41,16 +41,6 @@ jobs:
           if (-not $parsed.ok -and $parsed.errorCode -ne "OCR_ENGINE_UNAVAILABLE") {
             throw "WinRT OCR script failed unexpectedly: $raw"
           }
-          $chatLines = Join-Path $tmp "chat.txt"
-          $chatOut = Join-Path $tmp "chat_out.json"
-          [System.IO.File]::WriteAllText($chatLines, "[HexPilot] Test Line", [System.Text.UTF8Encoding]::new($false))
-          powershell.exe -STA -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "electron\scripts\send-game-chat.ps1" -LinesFile $chatLines -OutputJsonPath $chatOut -DryRun 1
-          $chatRaw = Get-Content -Raw -Encoding UTF8 $chatOut
-          Write-Host "Game Chat Script Smoke Output: $chatRaw"
-          $chatParsed = $chatRaw | ConvertFrom-Json
-          if (-not $chatParsed.ok -or $chatParsed.inputSize -ne 40) {
-            throw "Game chat input script dry-run failed or wrong x64 INPUT struct size: $chatRaw"
-          }
 
       - name: Build Windows NSIS & Portable .exe
         run: npm run dist:win

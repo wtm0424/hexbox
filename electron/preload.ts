@@ -6,6 +6,7 @@ import type {
   HexPilotStateSnapshot,
   NormalizedRect,
   PostMatchRecord,
+  RawGlobalStatsDataset,
 } from '../src/types/game';
 
 const api: HexPilotAPI = {
@@ -15,6 +16,19 @@ const api: HexPilotAPI = {
     const listener = (_event: Electron.IpcRendererEvent, state: HexPilotStateSnapshot) => cb(state);
     ipcRenderer.on('hexpilot:state-updated', listener);
     return () => ipcRenderer.removeListener('hexpilot:state-updated', listener);
+  },
+  onToast: (cb: (message: string) => void) => {
+    const listener = (_event: Electron.IpcRendererEvent, message: string) => cb(message);
+    ipcRenderer.on('hexpilot:toast', listener);
+    return () => ipcRenderer.removeListener('hexpilot:toast', listener);
+  },
+  onGlobalStatsUpdated: (cb: (dataset: RawGlobalStatsDataset | null) => void) => {
+    const listener = (
+      _event: Electron.IpcRendererEvent,
+      dataset: RawGlobalStatsDataset | null
+    ) => cb(dataset);
+    ipcRenderer.on('hexpilot:global-stats-updated', listener);
+    return () => ipcRenderer.removeListener('hexpilot:global-stats-updated', listener);
   },
   updateSettings: (partial: Partial<AppSettings>) =>
     ipcRenderer.invoke('hexpilot:update-settings', partial),
@@ -46,6 +60,8 @@ const api: HexPilotAPI = {
   saveMatchRecord: (record: PostMatchRecord) =>
     ipcRenderer.invoke('hexpilot:save-match-record', record),
   syncOfficialData: () => ipcRenderer.invoke('hexpilot:sync-official-data'),
+  getGlobalStatsOverride: () => ipcRenderer.invoke('hexpilot:get-global-stats-override'),
+  syncGlobalStats: () => ipcRenderer.invoke('hexpilot:sync-global-stats'),
 };
 
 contextBridge.exposeInMainWorld('hexpilot', api);

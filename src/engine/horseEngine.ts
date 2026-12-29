@@ -1,7 +1,22 @@
 import type { GameDatabase } from '../data/database';
-import type { LiveScoutPlayer, TeammateProfile } from '../types/game';
+import type { HorseTierRuleConfig, LiveScoutPlayer, TeammateProfile } from '../types/game';
 
-export type HorseTier = 'top' | 'upper' | 'mid' | 'lower' | 'bottom' | 'unknown';
+export type HorseTier = 'top' | 'mid' | 'lower' | 'bottom' | 'unknown';
+
+export const DEFAULT_HORSE_RULES: HorseTierRuleConfig = {
+  labels: {
+    top: '上等马',
+    mid: '中等马',
+    lower: '下等马',
+    bottom: '牛马',
+    unknown: '隐身马',
+  },
+  thresholds: {
+    topMin: 70,
+    midMin: 48,
+    lowerMin: 34,
+  },
+};
 
 export interface HorseEvaluatedPlayer {
   puuid: string;
@@ -21,7 +36,7 @@ export interface HorseEvaluatedPlayer {
   topChampionIds: number[];
   horseScore: number; // 10..99
   horseTier: HorseTier;
-  horseLabel: string; // 上等马 / 中上马 / 中等马 / 中下马 / 下等马 / 隐身马
+  horseLabel: string; // default: 上等马 / 中等马 / 下等马 / 牛马 / 隐身马
   isTeamTopHorse: boolean;
   isTeamBottomHorse: boolean;
 }
@@ -49,10 +64,56 @@ export interface HorseChatFormatOptions {
   scope: HorseChatScope;
   detail: HorseChatDetail;
   anonymous: boolean;
+  polite?: boolean; // true = 文明防举报文案 (核心大腿 / 状态低迷); false = 自定义/原版马匹称呼
+  rules?: Partial<HorseTierRuleConfig> | null;
 }
 
 function clamp(v: number, lo: number, hi: number): number {
   return Math.max(lo, Math.min(hi, v));
+}
+
+function sanitizeLabel(input: string | undefined, fallback: string): string {
+  const cleaned = String(input ?? '').trim().slice(0, 8);
+  return cleaned || fallback;
+}
+
+export function normalizeHorseRules(
+  rules?: Partial<HorseTierRuleConfig> | null
+): HorseTierRuleConfig {
+  const rawTop = Number(rules?.thresholds?.topMin);
+  const rawMid = Number(rules?.thresholds?.midMin);
+  const rawLower = Number(rules?.thresholds?.lowerMin);
+
+  const topMin = clamp(
+    Number.isFinite(rawTop) ? Math.round(rawTop) : DEFAULT_HORSE_RULES.thresholds.topMin,
+    55,
+    95
+  );
+  const midMin = clamp(
+    Number.isFinite(rawMid) ? Math.round(rawMid) : DEFAULT_HORSE_RULES.thresholds.midMin,
+    30,
+    topMin - 5
+  );
+  const lowerMin = clamp(
+    Number.isFinite(rawLower) ? Math.round(rawLower) : DEFAULT_HORSE_RULES.thresholds.lowerMin,
+    15,
+    midMin - 5
+  );
+
+  return {
+    labels: {
+      top: sanitizeLabel(rules?.labels?.top, DEFAULT_HORSE_RULES.labels.top),
+      mid: sanitizeLabel(rules?.labels?.mid, DEFAULT_HORSE_RULES.labels.mid),
+      lower: sanitizeLabel(rules?.labels?.lower, DEFAULT_HORSE_RULES.labels.lower),
+      bottom: sanitizeLabel(rules?.labels?.bottom, DEFAULT_HORSE_RULES.labels.bottom),
+      unknown: sanitizeLabel(rules?.labels?.unknown, DEFAULT_HORSE_RULES.labels.unknown),
+    },
+    thresholds: {
+      topMin,
+      midMin,
+      lowerMin,
+    },
+  };
 }
 
 export function extractShortSummonerName(riotId: string): string {
@@ -62,17 +123,21 @@ export function extractShortSummonerName(riotId: string): string {
   return base.length > 10 ? `${base.slice(0, 10)}…` : base;
 }
 
-export function computeHorseScore(player: {
-  recentGames: number;
-  recentWinRate: number;
-  mayhemGames?: number;
-  mayhemWinRate?: number;
-  avgKda: string;
-  streak: number;
-}): { score: number; tier: HorseTier; label: string } {
+export function computeHorseScore(
+  player: {
+    recentGames: number;
+    recentWinRate: number;
+    mayhemGames?: number;
+    mayhemWinRate?: number;
+    avgKda: string;
+    streak: number;
+  },
+  rules?: Partial<HorseTierRuleConfig> | null
+): { score: number; tier: HorseTier; label: string } {
+  const norm = normalizeHorseRules(rules);
   const games = Math.max(0, Number(player.recentGames || 0));
   if (games === 0) {
-    return { score: 50, tier: 'unknown', label: '隐身马' };
+    return { score: 50, tier: 'unknown', label: norm.labels.unknown };
   }
 
   const mayhemGames = Math.max(0, Number(player.mayhemGames || 0));
@@ -96,11 +161,10 @@ export function computeHorseScore(player: {
   const raw = 50 + (smoothedWr - 50) * 1.15 + kdaBonus + streakBonus;
   const score = Math.round(clamp(raw, 10, 99));
 
-  if (score >= 76) return { score, tier: 'top', label: '上等马' };
-  if (score >= 62) return { score, tier: 'upper', label: '中上马' };
-  if (score >= 46) return { score, tier: 'mid', label: '中等马' };
-  if (score >= 34) return { score, tier: 'lower', label: '下等马' };
-  return { score, tier: 'bottom', label: '牛马' };
+  if (score >= norm.thresholds.topMin) return { score, tier: 'top', label: norm.labels.top };
+  if (score >= norm.thresholds.midMin) return { score, tier: 'mid', label: norm.labels.mid };
+  if (score >= norm.thresholds.lowerMin) return { score, tier: 'lower', label: norm.labels.lower };
+  return { score, tier: 'bottom', label: norm.labels.bottom };
 }
 
 function summarizeTeam(
@@ -119,11 +183,12 @@ function summarizeTeam(
     note?: string;
     topChampionIds: number[];
   }>,
-  db: GameDatabase
+  db: GameDatabase,
+  rules?: Partial<HorseTierRuleConfig> | null
 ): HorseTeamSummary {
   const evaluated: HorseEvaluatedPlayer[] = rawPlayers.map((p) => {
     const champ = db.championByKey.get(p.championId);
-    const { score, tier, label } = computeHorseScore(p);
+    const { score, tier, label } = computeHorseScore(p, rules);
     return {
       puuid: p.puuid,
       riotId: p.riotId,
@@ -212,9 +277,10 @@ export function evaluateHorseMatchup(params: {
   allies: LiveScoutPlayer[];
   enemies: LiveScoutPlayer[];
   db: GameDatabase;
+  rules?: Partial<HorseTierRuleConfig> | null;
 }): HorseMatchupReport {
-  const allies = summarizeTeam(params.allies, params.db);
-  const enemies = summarizeTeam(params.enemies, params.db);
+  const allies = summarizeTeam(params.allies, params.db, params.rules);
+  const enemies = summarizeTeam(params.enemies, params.db, params.rules);
   const scoreDiff = allies.avgScore - enemies.avgScore;
 
   let advantageLabel = '等待敌方战绩载入';
@@ -258,70 +324,82 @@ function formatPlayerToken(p: HorseEvaluatedPlayer, anonymous: boolean): string 
 
 /**
  * Generates clean, rate-limit-friendly chat lines (each <= 170 chars) suitable for both
- * LCU ChampSelect team chat and in-game chat box pasting.
+ * LCU ChampSelect room chat and zero-injection clipboard paste during InProgress.
  */
 export function buildHorseChatLines(
   report: HorseMatchupReport,
   options: HorseChatFormatOptions
 ): string[] {
+  const polite = options.polite ?? true;
+  const norm = normalizeHorseRules(options.rules);
   const lines: string[] = [];
-  const includeAllies = options.scope === 'both' || options.scope === 'allies';
-  const includeEnemies = options.scope === 'both' || options.scope === 'enemies';
 
-  const pushSideSummary = (label: string, side: HorseTeamSummary) => {
-    if (side.knownCount === 0) return;
-    const parts: string[] = [];
-    if (side.topHorse) {
-      parts.push(`上等马:${formatPlayerToken(side.topHorse, options.anonymous)}`);
-    }
-    if (side.bottomHorse && side.bottomHorse.puuid !== side.topHorse?.puuid) {
-      const bottomTitle = side.bottomHorse.horseTier === 'bottom' ? '牛马' : '下等马';
-      parts.push(`${bottomTitle}:${formatPlayerToken(side.bottomHorse, options.anonymous)}`);
-    }
-    if (parts.length > 0) {
-      lines.push(`[${label}] ${parts.join(' | ')}`);
-    }
+  const politeFullTag = (p: HorseEvaluatedPlayer): string => {
+    if (p.isTeamTopHorse || p.horseTier === 'top') return '★大腿';
+    if (p.horseTier === 'bottom') return '▼低迷';
+    if (p.horseTier === 'lower') return '▼起伏';
+    if (p.horseTier === 'unknown') return '隐藏';
+    return '稳健';
   };
 
-  const pushSideFull = (label: string, side: HorseTeamSummary) => {
+  const formatSide = (prefix: string, side: HorseTeamSummary) => {
     if (side.players.length === 0) return;
-    const formatCompact = (p: HorseEvaluatedPlayer) => {
-      const roleTag =
-        p.horseTier === 'bottom'
-          ? '▼牛马'
-          : p.isTeamTopHorse
-            ? '★上等'
-            : p.isTeamBottomHorse
-              ? '▼下等'
-              : p.horseLabel.slice(0, 2);
-      const idText =
+
+    if (options.detail === 'summary') {
+      if (side.knownCount === 0) {
+        lines.push(`[${prefix}] 战绩隐藏或加载中（共 ${side.players.length} 人）`);
+        return;
+      }
+      const parts: string[] = [];
+      if (side.topHorse) {
+        const topLabel = polite ? '核心大腿' : norm.labels.top;
+        parts.push(`${topLabel}:${formatPlayerToken(side.topHorse, options.anonymous)}`);
+      }
+      if (side.bottomHorse && side.bottomHorse.puuid !== side.topHorse?.puuid) {
+        const bottomTag = polite
+          ? side.bottomHorse.horseTier === 'bottom'
+            ? '状态低迷'
+            : '状态起伏'
+          : side.bottomHorse.horseTier === 'bottom'
+            ? norm.labels.bottom
+            : norm.labels.lower;
+        parts.push(`${bottomTag}:${formatPlayerToken(side.bottomHorse, options.anonymous)}`);
+      }
+      lines.push(`[${prefix}] ${parts.join(' | ')}`);
+      return;
+    }
+
+    // Full roster mode: split into 2 compact lines per side so no single line gets truncated by LoL chat
+    const tokens = side.players.map((p) => {
+      const id =
         options.anonymous || !p.shortName
           ? p.championName
-          : p.championName && p.championName !== '待选'
-            ? `${p.championName}(${p.shortName})`
-            : p.shortName;
-      if (p.recentGames === 0) return `${roleTag}:${idText}[隐藏]`;
-      const streak =
-        p.streak >= 3 ? ` ${p.streak}连胜` : p.streak <= -3 ? ` ${Math.abs(p.streak)}连败` : '';
-      return `${roleTag}:${idText} ${p.recentWinRate}%${streak}`;
-    };
+          : `${p.championName}(${p.shortName})`;
+      const tag = polite
+        ? politeFullTag(p)
+        : p.isTeamTopHorse
+          ? `★${p.horseLabel}`
+          : p.horseTier === 'bottom' || p.isTeamBottomHorse
+            ? `▼${p.horseLabel}`
+            : p.horseLabel;
+      const stat = p.recentGames > 0 ? `${p.recentWinRate}%` : '隐';
+      return `${tag}:${id}(${stat})`;
+    });
 
-    const items = side.players.map(formatCompact);
-    const firstChunk = items.slice(0, 3);
-    const secondChunk = items.slice(3);
-    lines.push(`[${label}均${side.avgScore}] ${firstChunk.join(' | ')}`);
-    if (secondChunk.length > 0) {
-      lines.push(`[${label}] ${secondChunk.join(' | ')}`);
+    if (tokens.length <= 3) {
+      lines.push(`[${prefix}] ${tokens.join(' / ')}`);
+    } else {
+      lines.push(`[${prefix}1] ${tokens.slice(0, 3).join(' / ')}`);
+      lines.push(`[${prefix}2] ${tokens.slice(3).join(' / ')}`);
     }
   };
 
-  if (options.detail === 'summary') {
-    if (includeAllies) pushSideSummary('我方', report.allies);
-    if (includeEnemies) pushSideSummary('敌方', report.enemies);
-  } else {
-    if (includeAllies) pushSideFull('我方', report.allies);
-    if (includeEnemies) pushSideFull('敌方', report.enemies);
+  if (options.scope === 'both' || options.scope === 'allies') {
+    formatSide('我方', report.allies);
+  }
+  if (options.scope === 'both' || options.scope === 'enemies') {
+    formatSide('敌方', report.enemies);
   }
 
-  return lines.slice(0, 6);
+  return lines.slice(0, 4);
 }

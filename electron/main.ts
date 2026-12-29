@@ -1,6 +1,21 @@
-import { app, BrowserWindow, dialog, globalShortcut, ipcMain, screen } from 'electron';
+import {
+  app,
+  BrowserWindow,
+  dialog,
+  globalShortcut,
+  ipcMain,
+  Menu,
+  nativeImage,
+  screen,
+  Tray,
+} from 'electron';
+import fs from 'node:fs';
 import path from 'node:path';
-import { defaultDatabase } from '../src/data/database';
+import {
+  createDatabaseWithGlobalStats,
+  defaultDatabase,
+  type GameDatabase,
+} from '../src/data/database';
 import { computePresetCalibration } from '../src/engine/calibration';
 import {
   createDefaultSettings,
@@ -20,9 +35,15 @@ import type {
   NormalizedRect,
   OcrScanResponse,
   PostMatchRecord,
+  RawGlobalStatsDataset,
 } from '../src/types/game';
-import { buildHorseChatLines, evaluateHorseMatchup } from '../src/engine/horseEngine';
+import {
+  buildHorseChatLines,
+  evaluateHorseMatchup,
+  normalizeHorseRules,
+} from '../src/engine/horseEngine';
 import { ChatSendService } from './services/chatSendService';
+import { fetchLatestGlobalStatsFromMirrors } from './services/globalStatsSyncService';
 import { LcuService } from './services/lcuService';
 import { LiveClientService } from './services/liveClientService';
 import { OcrService } from './services/ocrService';
@@ -31,12 +52,18 @@ import { StorageService } from './services/storageService';
 
 const isDev = !app.isPackaged && Boolean(process.env.VITE_DEV_SERVER_URL || process.env.NODE_ENV === 'development');
 const DEV_URL = process.env.VITE_DEV_SERVER_URL || 'http://127.0.0.1:5173';
+const START_MINIMIZED = process.argv.includes('--minimized');
 
 let mainWindow: BrowserWindow | null = null;
 let overlayWindow: BrowserWindow | null = null;
 let calibrationWindow: BrowserWindow | null = null;
+let tray: Tray | null = null;
+let isQuitting = false;
+let trayHintShown = false;
 
 const storage = new StorageService();
+let activeGlobalStatsOverride: RawGlobalStatsDataset | null = null;
+let activeDatabase: GameDatabase = defaultDatabase;
 const ocrService = new OcrService(defaultDatabase);
 
 let settings: AppSettings = createDefaultSettings();
@@ -100,6 +127,38 @@ function broadcastState(): void {
       win.webContents.send('hexpilot:state-updated', snapshot);
     }
   }
+  refreshTrayMenu();
+}
+
+function broadcastGlobalStats(dataset: RawGlobalStatsDataset | null): void {
+  for (const win of [mainWindow, overlayWindow, calibrationWindow]) {
+    if (win && !win.isDestroyed()) {
+      win.webContents.send('hexpilot:global-stats-updated', dataset);
+    }
+  }
+}
+
+function broadcastToast(message: string): void {
+  if (!message) return;
+  for (const win of [mainWindow, overlayWindow]) {
+    if (win && !win.isDestroyed()) {
+      win.webContents.send('hexpilot:toast', message);
+    }
+  }
+}
+
+function applyLoginItemSettings(enabled: boolean): void {
+  if (!app.isPackaged) return;
+  if (process.platform !== 'win32' && process.platform !== 'darwin') return;
+  try {
+    app.setLoginItemSettings({
+      openAtLogin: enabled,
+      path: process.execPath,
+      args: enabled ? ['--minimized'] : [],
+    });
+  } catch {
+    // Ignore restricted OS policies
+  }
 }
 
 function getWindowUrl(hashRoute: string): string {
@@ -110,12 +169,130 @@ function getWindowUrl(hashRoute: string): string {
   return `file://${indexPath}#${hashRoute}`;
 }
 
-function createMainWindow(): void {
+function resolveTrayIcon(): Electron.NativeImage {
+  const candidates = [
+    path.join(process.resourcesPath || '', 'app.asar.unpacked', 'build', 'icon.png'),
+    path.join(app.getAppPath(), 'build', 'icon.png'),
+    path.join(__dirname, '../build/icon.png'),
+  ];
+  for (const p of candidates) {
+    try {
+      if (p && fs.existsSync(p)) {
+        const img = nativeImage.createFromPath(p);
+        if (!img.isEmpty()) return img.resize({ width: 16, height: 16 });
+      }
+    } catch {
+      // Try next path
+    }
+  }
+  return nativeImage.createEmpty();
+}
+
+function showOrFocusMainWindow(): void {
+  if (!mainWindow || mainWindow.isDestroyed()) {
+    createMainWindow(true);
+    return;
+  }
+  if (!mainWindow.isVisible()) {
+    mainWindow.show();
+  }
+  if (mainWindow.isMinimized()) {
+    mainWindow.restore();
+  }
+  mainWindow.focus();
+}
+
+function refreshTrayMenu(): void {
+  if (!tray) return;
+  try {
+    const statusLabel = liveClientConnected
+      ? '状态：2999 实时对局中'
+      : lcuConnected
+        ? '状态：已连接国服 WeGame'
+        : '状态：待机监听国服客户端';
+    tray.setToolTip(`HexPilot · ${statusLabel}`);
+    const contextMenu = Menu.buildFromTemplate([
+      { label: statusLabel, enabled: false },
+      { type: 'separator' },
+      {
+        label: '显示主窗口',
+        click: showOrFocusMainWindow,
+      },
+      {
+        label: settings.overlayVisible ? '隐藏桌面悬浮窗' : '显示桌面悬浮窗',
+        click: () => {
+          settings.overlayVisible = !settings.overlayVisible;
+          if (!overlayWindow || overlayWindow.isDestroyed()) {
+            createOverlayWindow();
+          }
+          if (overlayWindow && !overlayWindow.isDestroyed()) {
+            if (settings.overlayVisible) overlayWindow.showInactive();
+            else overlayWindow.hide();
+          }
+          void storage.saveSettings(settings);
+          broadcastState();
+        },
+      },
+      {
+        label: '关闭时最小化到托盘',
+        type: 'checkbox',
+        checked: Boolean(settings.minimizeToTray),
+        click: (menuItem) => {
+          settings.minimizeToTray = Boolean(menuItem.checked);
+          void storage.saveSettings(settings);
+          broadcastState();
+        },
+      },
+      { type: 'separator' },
+      {
+        label: '退出 HexPilot',
+        click: () => {
+          isQuitting = true;
+          app.quit();
+        },
+      },
+    ]);
+    tray.setContextMenu(contextMenu);
+  } catch {
+    // ignore tray update errors
+  }
+}
+
+function createTray(): void {
+  if (tray) return;
+  try {
+    const icon = resolveTrayIcon();
+    tray = new Tray(icon);
+    refreshTrayMenu();
+    tray.on('double-click', showOrFocusMainWindow);
+    tray.on('click', showOrFocusMainWindow);
+  } catch {
+    tray = null;
+  }
+}
+
+function maybeAutoShowOverlay(): void {
+  if (!settings.autoShowOverlayOnMatch) return;
+  if (!overlayWindow || overlayWindow.isDestroyed()) {
+    createOverlayWindow();
+  }
+  if (overlayWindow && !overlayWindow.isDestroyed() && !overlayWindow.isVisible()) {
+    overlayWindow.showInactive();
+    if (!settings.overlayVisible) {
+      settings.overlayVisible = true;
+      void storage.saveSettings(settings);
+    }
+  }
+}
+
+function createMainWindow(forceShow = false): void {
+  const startHidden = !forceShow && START_MINIMIZED && settings.minimizeToTray;
   mainWindow = new BrowserWindow({
     width: 1260,
     height: 820,
     minWidth: 980,
     minHeight: 680,
+    show: !startHidden,
     backgroundColor: '#0c1017',
     title: 'HexPilot · 海克斯大乱斗助手',
     autoHideMenuBar: true,
@@ -127,6 +304,23 @@ function createMainWindow(): void {
   });
 
   void mainWindow.loadURL(getWindowUrl('main'));
+  mainWindow.on('close', (evt) => {
+    if (!isQuitting && settings.minimizeToTray && tray) {
+      evt.preventDefault();
+      mainWindow?.hide();
+      if (!trayHintShown && process.platform === 'win32') {
+        trayHintShown = true;
+        try {
+          tray.displayBalloon({
+            title: 'HexPilot 已最小化到托盘',
+            content: '仍在后台低占用监听国服 WeGame 选人与对局；右键托盘图标可彻底退出。',
+          });
+        } catch {
+          // ignore if OS notifications disabled
+        }
+      }
+    }
+  });
   mainWindow.on('closed', () => {
     mainWindow = null;
     if (overlayWindow && !overlayWindow.isDestroyed()) overlayWindow.close();
@@ -231,7 +425,7 @@ async function performOcrScan(
   ocrScanInFlight = true;
   try {
     const slots = overrideSlots || settings.calibration.slots;
-    const res = await ocrService.scanScreenSlots(slots);
+    const res = await ocrService.scanScreenSlots(slots, isAuto);
     const target = simulatorActive ? simLiveMatch : realLiveMatch;
 
     if (res.ok) {
@@ -353,31 +547,39 @@ async function triggerQuickHorseChatSend(): Promise<void> {
   if (lines.length === 0) {
     const scout =
       simulatorActive && !lcuConnected
-        ? createDemoLiveScout(defaultDatabase)
+        ? createDemoLiveScout(activeDatabase)
         : await matchQueryService.fetchLiveTenPlayerScout();
     if (scout.ok) {
+      const rules = normalizeHorseRules(settings.horseRules);
       const report = evaluateHorseMatchup({
         allies: scout.allies,
         enemies: scout.enemies,
-        db: defaultDatabase,
+        db: activeDatabase,
+        rules,
       });
+      const prefs = settings.horseChat || createDefaultSettings().horseChat;
       lines = buildHorseChatLines(report, {
-        scope: 'both',
-        detail: 'summary',
-        anonymous: false,
+        scope: prefs.scope,
+        detail: prefs.detail,
+        anonymous: prefs.anonymous,
+        polite: prefs.polite,
+        rules,
       });
     }
   }
-  if (lines.length === 0) return;
-  await chatSendService.sendMessages(
+  if (lines.length === 0) {
+    broadcastToast('暂无可播报的敌我马匹战力数据');
+    return;
+  }
+  const res = await chatSendService.sendMessages(
     {
       lines,
       mode: 'auto',
-      allChat: quickChatDraft.allChat,
-      delayMs: 0,
     },
-    activePhase
+    activePhase,
+    settings.strictReadOnlyMode
   );
+  broadcastToast(res.message || res.error || '已处理播报文案');
 }
 
 function refreshAutoScanTimer(): void {
@@ -385,25 +587,51 @@ function refreshAutoScanTimer(): void {
     clearInterval(autoScanTimer);
     autoScanTimer = null;
   }
-  if (settings.autoScanEnabled) {
+  if (settings.autoScanEnabled && !settings.strictReadOnlyMode) {
     autoScanTimer = setInterval(() => {
       if (!simulatorActive && liveClientConnected) {
         void performOcrScan(undefined, true);
       }
-    }, Math.max(2000, settings.autoScanIntervalMs));
+    }, Math.max(4500, settings.autoScanIntervalMs));
   }
 }
+
+let globalStatsSyncInFlight = false;
 
 function setupIpc(): void {
   ipcMain.handle('hexpilot:get-state', () => getStateSnapshot());
 
   ipcMain.handle('hexpilot:update-settings', async (_evt, partial: Partial<AppSettings>) => {
+    const mergedHorseChat = partial.horseChat
+      ? {
+          ...(settings.horseChat || createDefaultSettings().horseChat),
+          ...partial.horseChat,
+        }
+      : settings.horseChat || createDefaultSettings().horseChat;
+
+    const mergedHorseRules = partial.horseRules
+      ? normalizeHorseRules(partial.horseRules)
+      : normalizeHorseRules(settings.horseRules);
+
     settings = {
       ...settings,
       ...partial,
       calibration: partial.calibration ?? settings.calibration,
+      horseChat: mergedHorseChat,
+      horseRules: mergedHorseRules,
+      autoScanIntervalMs: Math.max(
+        4500,
+        partial.autoScanIntervalMs ?? settings.autoScanIntervalMs ?? 4500
+      ),
     };
+    if (settings.strictReadOnlyMode) {
+      settings.autoScanEnabled = false;
+    }
     await storage.saveSettings(settings);
+
+    if (partial.launchAtStartup !== undefined) {
+      applyLoginItemSettings(Boolean(settings.launchAtStartup));
+    }
 
     if (overlayWindow && !overlayWindow.isDestroyed()) {
       overlayWindow.setOpacity(settings.overlayOpacity);
@@ -457,7 +685,7 @@ function setupIpc(): void {
       params: { query?: string; start?: number; count?: number; mayhemOnly?: boolean }
     ) => {
       if (simulatorActive && !lcuConnected) {
-        return createDemoPlayerLookup(defaultDatabase, params?.query, Boolean(params?.mayhemOnly));
+        return createDemoPlayerLookup(activeDatabase, params?.query, Boolean(params?.mayhemOnly));
       }
       return matchQueryService.lookupPlayerHistory(params || {});
     }
@@ -465,23 +693,27 @@ function setupIpc(): void {
 
   ipcMain.handle('hexpilot:fetch-live-scout', async () => {
     if (simulatorActive && !lcuConnected) {
-      return createDemoLiveScout(defaultDatabase);
+      return createDemoLiveScout(activeDatabase);
     }
     return matchQueryService.fetchLiveTenPlayerScout();
   });
 
   ipcMain.handle('hexpilot:send-chat-messages', async (_evt, req: ChatSendRequest) => {
-    return chatSendService.sendMessages(req, getStateSnapshot().connection.phase);
+    return chatSendService.sendMessages(
+      req,
+      getStateSnapshot().connection.phase,
+      settings.strictReadOnlyMode
+    );
   });
 
   ipcMain.handle(
     'hexpilot:set-quick-chat-draft',
-    (_evt, payload: { lines: string[]; allChat: boolean }) => {
+    (_evt, payload: { lines: string[] }) => {
       quickChatDraft = {
         lines: Array.isArray(payload?.lines)
-          ? payload.lines.map((l) => String(l || '').trim()).filter(Boolean).slice(0, 6)
+          ? payload.lines.map((l) => String(l || '').trim()).filter(Boolean).slice(0, 4)
           : [],
-        allChat: Boolean(payload?.allChat),
+        allChat: false,
       };
     }
   );
@@ -554,7 +786,7 @@ function setupIpc(): void {
       target.offeredAugmentIds = augmentIds;
     } else if (!simulatorActive) {
       realLiveMatch = {
-        ...createSimulatorLiveMatch(defaultDatabase),
+        ...createSimulatorLiveMatch(activeDatabase),
         pickedAugmentIds: [],
         offeredAugmentIds: augmentIds,
       };
@@ -607,8 +839,37 @@ function setupIpc(): void {
   ipcMain.handle('hexpilot:sync-official-data', async () => {
     return {
       ok: true,
-      meta: defaultDatabase.meta,
+      meta: activeDatabase.meta,
     };
+  });
+
+  ipcMain.handle('hexpilot:get-global-stats-override', () => activeGlobalStatsOverride);
+
+  ipcMain.handle('hexpilot:sync-global-stats', async () => {
+    if (globalStatsSyncInFlight) {
+      return {
+        ok: false,
+        message: '正在同步最新国服胜率快照，请稍候...',
+        error: '同步中',
+      };
+    }
+    globalStatsSyncInFlight = true;
+    try {
+      const curMeta = activeDatabase.globalStatsMeta;
+      const res = await fetchLatestGlobalStatsFromMirrors(
+        curMeta?.seq || 0,
+        curMeta?.patch || ''
+      );
+      if (res.ok && res.dataset) {
+        activeGlobalStatsOverride = res.dataset;
+        activeDatabase = createDatabaseWithGlobalStats(res.dataset);
+        await storage.saveGlobalStatsOverride(res.dataset);
+        broadcastGlobalStats(res.dataset);
+      }
+      return res;
+    } finally {
+      globalStatsSyncInFlight = false;
+    }
   });
 }
 
@@ -621,9 +882,13 @@ const lcuService = new LcuService(defaultDatabase.meta.patch, {
     broadcastState();
   },
   onPhaseChange: (phase) => {
+    const prevPhase = realPhase;
     realPhase = phase;
     if (phase === 'ChampSelect' || phase === 'Lobby') {
       realLiveMatch = null;
+    }
+    if (phase !== prevPhase && (phase === 'ChampSelect' || phase === 'InProgress')) {
+      maybeAutoShowOverlay();
     }
     broadcastState();
   },
@@ -647,11 +912,15 @@ const matchQueryService = new MatchQueryService(lcuService);
 const chatSendService = new ChatSendService(lcuService);
 
 const liveClientService = new LiveClientService(defaultDatabase, (connected, patchData) => {
+  const wasConnected = liveClientConnected;
   liveClientConnected = connected;
   if (!connected) {
     realLiveMatch = null;
   } else if (patchData) {
     simulatorActive = false;
+    if (!wasConnected) {
+      maybeAutoShowOverlay();
+    }
     realLiveMatch = {
       myChampionId: patchData.myChampionId ?? realLiveMatch?.myChampionId ?? 0,
       level: patchData.level ?? realLiveMatch?.level ?? 3,
@@ -675,31 +944,70 @@ const liveClientService = new LiveClientService(defaultDatabase, (connected, pat
   broadcastState();
 });
 
-app.whenReady().then(async () => {
-  settings = await storage.loadSettings();
-  // Auto-fit default calibration to user's actual primary display resolution unless manually customized
-  if (!settings.calibration.presetName || settings.calibration.presetName === '1920 × 1080 (16:9)' || settings.calibration.presetName.startsWith('自适应')) {
-    const primary = screen.getPrimaryDisplay();
-    const physW = Math.round(primary.size.width * primary.scaleFactor);
-    const physH = Math.round(primary.size.height * primary.scaleFactor);
-    settings.calibration = computePresetCalibration(physW, physH, `自适应 (${physW}×${physH})`);
-  }
-  history = await storage.loadHistory(createSeedHistory(defaultDatabase));
-  lastPostMatch = history[0] || null;
-  // Auto-enable simulator only if non-Windows or client not yet attached so UI is immediately rich
-  simulatorActive = process.platform !== 'win32';
-  if (settings.customGameDir) {
-    lcuService.setCustomGameDir(settings.customGameDir);
-  }
+const gotLock = app.requestSingleInstanceLock();
+if (!gotLock) {
+  app.quit();
+} else {
+  app.on('second-instance', () => {
+    showOrFocusMainWindow();
+  });
 
-  setupIpc();
-  createMainWindow();
-  createOverlayWindow();
-  registerHotkeys();
-  refreshAutoScanTimer();
+  app.whenReady().then(async () => {
+    settings = await storage.loadSettings();
+    if (settings.strictReadOnlyMode) {
+      settings.autoScanEnabled = false;
+    }
 
-  lcuService.start();
-  liveClientService.start();
+    // Load cached online global win-rate snapshot if newer than bundled
+    const cachedOverride = await storage.loadGlobalStatsOverride();
+    if (cachedOverride) {
+      const bundledSeq = defaultDatabase.globalStatsMeta?.seq || 0;
+      const bundledPatch = defaultDatabase.globalStatsMeta?.patch || '';
+      if (
+        cachedOverride.meta.patch !== bundledPatch ||
+        cachedOverride.meta.seq >= bundledSeq
+      ) {
+        activeGlobalStatsOverride = cachedOverride;
+        activeDatabase = createDatabaseWithGlobalStats(cachedOverride);
+      }
+    }
+
+    // Auto-fit default calibration to user's actual primary display resolution unless manually customized
+    if (
+      !settings.calibration.presetName ||
+      settings.calibration.presetName === '1920 × 1080 (16:9)' ||
+      settings.calibration.presetName.startsWith('自适应')
+    ) {
+      const primary = screen.getPrimaryDisplay();
+      const physW = Math.round(primary.size.width * primary.scaleFactor);
+      const physH = Math.round(primary.size.height * primary.scaleFactor);
+      settings.calibration = computePresetCalibration(physW, physH, `自适应 (${physW}×${physH})`);
+    }
+
+    history = await storage.loadHistory(createSeedHistory(activeDatabase));
+    lastPostMatch = history[0] || null;
+    // Auto-enable simulator only if non-Windows or client not yet attached so UI is immediately rich
+    simulatorActive = process.platform !== 'win32';
+    if (settings.customGameDir) {
+      lcuService.setCustomGameDir(settings.customGameDir);
+    }
+
+    applyLoginItemSettings(Boolean(settings.launchAtStartup));
+
+    setupIpc();
+    createTray();
+    createMainWindow();
+    createOverlayWindow();
+    registerHotkeys();
+    refreshAutoScanTimer();
+
+    lcuService.start();
+    liveClientService.start();
+  });
+}
+
+app.on('before-quit', () => {
+  isQuitting = true;
 });
 
 app.on('will-quit', () => {
@@ -707,10 +1015,14 @@ app.on('will-quit', () => {
   lcuService.stop();
   liveClientService.stop();
   if (autoScanTimer) clearInterval(autoScanTimer);
+  if (tray) {
+    tray.destroy();
+    tray = null;
+  }
 });
 
 app.on('window-all-closed', () => {
-  if (process.platform !== 'darwin') {
+  if (process.platform !== 'darwin' && !settings.minimizeToTray) {
     app.quit();
   }
 });

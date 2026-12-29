@@ -9,12 +9,13 @@ import {
   Layers,
   Moon,
   Search,
+  Settings,
   Sun,
 } from 'lucide-react';
-import { defaultDatabase } from './data/database';
+import { createDatabaseWithGlobalStats } from './data/database';
 import { getBridge } from './services/bridge';
-import type { HexPilotStateSnapshot } from './types/game';
-import { CalibrationView } from './components/CalibrationView';
+import type { HexPilotStateSnapshot, RawGlobalStatsDataset } from './types/game';
+import { CalibrationView, type SettingsSubTab } from './components/CalibrationView';
 import { DatabaseView } from './components/DatabaseView';
 import { FullscreenCalibration } from './components/FullscreenCalibration';
 import { LiveCompanionView } from './components/LiveCompanionView';
@@ -34,10 +35,24 @@ export function App() {
   const bridge = useMemo(() => getBridge(), []);
   const [route, setRoute] = useState<'main' | 'overlay' | 'calibration'>(getWindowRoute);
   const [tab, setTab] = useState<MainTab>('live');
+  const [settingsSubTab, setSettingsSubTab] = useState<SettingsSubTab>('general');
+  const [settingsSubTabNonce, setSettingsSubTabNonce] = useState(0);
   const [lookupTarget, setLookupTarget] = useState<LookupNavigationTarget>({ mode: 'player', nonce: 0 });
   const [state, setState] = useState<HexPilotStateSnapshot | null>(null);
+  const [globalStatsOverride, setGlobalStatsOverride] = useState<RawGlobalStatsDataset | null>(null);
   const [showEmbeddedOverlay, setShowEmbeddedOverlay] = useState(false);
   const [toast, setToast] = useState<string | null>(null);
+
+  const activeDb = useMemo(
+    () => createDatabaseWithGlobalStats(globalStatsOverride),
+    [globalStatsOverride]
+  );
+
+  const openSettingsTab = (subTab: SettingsSubTab) => {
+    setSettingsSubTab(subTab);
+    setSettingsSubTabNonce((n) => n + 1);
+    setTab('calibration');
+  };
 
   const activeTheme: 'light' | 'dark' =
     route === 'main' ? (state?.settings?.theme === 'dark' ? 'dark' : 'light') : 'dark';
@@ -65,12 +80,28 @@ export function App() {
     void bridge.getState().then((initial) => {
       if (mounted) setState(initial);
     });
+    void bridge.getGlobalStatsOverride?.().then((override) => {
+      if (mounted && override) setGlobalStatsOverride(override);
+    });
     const unsub = bridge.onStateUpdate((next) => {
       if (mounted) setState(next);
+    });
+    const unsubStats = bridge.onGlobalStatsUpdated?.((dataset) => {
+      if (mounted) setGlobalStatsOverride(dataset);
+    });
+    const unsubToast = bridge.onToast?.((msg) => {
+      if (mounted && msg) {
+        setToast(msg);
+        window.setTimeout(() => {
+          setToast((prev) => (prev === msg ? null : prev));
+        }, 3600);
+      }
     });
     return () => {
       mounted = false;
       unsub();
+      unsubStats?.();
+      unsubToast?.();
     };
   }, [bridge]);
 
@@ -99,13 +130,13 @@ export function App() {
           fontSize: 14,
         }}
       >
-        正在加载 HexPilot 离线引擎与 Patch {defaultDatabase.meta.patch} 数据库...
+        正在加载 HexPilot 离线引擎与 Patch {activeDb.meta.patch} 数据库...
       </div>
     );
   }
 
   if (route === 'overlay') {
-    return <OverlayHud state={state} db={defaultDatabase} bridge={bridge} />;
+    return <OverlayHud state={state} db={activeDb} bridge={bridge} />;
   }
 
   if (route === 'calibration') {
@@ -116,7 +147,7 @@ export function App() {
     live: '实时对局与三选一决策',
     lookup: '国服战绩与 10 人查分',
     database: '英雄与海克斯离线图鉴',
-    calibration: '屏幕框选校准与设置',
+    calibration: '设置中心与屏幕校准',
   };
 
   return (
@@ -129,7 +160,7 @@ export function App() {
           </div>
           <div>
             <div className="brand-title">HexPilot</div>
-            <div className="brand-sub mono">v1.4.1 · 数据 {defaultDatabase.meta.patch}</div>
+            <div className="brand-sub mono">v1.5.0 · 数据 {activeDb.meta.patch}</div>
           </div>
         </div>
 
@@ -164,11 +195,11 @@ export function App() {
           </button>
           <button
             className={`nav-item ${tab === 'calibration' ? 'active' : ''}`}
-            onClick={() => setTab('calibration')}
+            onClick={() => openSettingsTab('general')}
           >
             <span className="nav-num">04</span>
-            <Crosshair size={15} />
-            <span>校准与设置</span>
+            <Settings size={15} />
+            <span>设置中心</span>
           </button>
         </nav>
 
@@ -209,7 +240,7 @@ export function App() {
                   <button
                     className="btn btn-subtle btn-sm"
                     style={{ padding: '2px 7px', fontSize: 11 }}
-                    onClick={() => setTab('calibration')}
+                    onClick={() => openSettingsTab('client')}
                   >
                     指定目录
                   </button>
@@ -234,7 +265,9 @@ export function App() {
                 <span className="status-dot ok" />
                 安全模式
               </span>
-              <span style={{ color: 'var(--emerald)', fontSize: 11 }}>不读内存/不注入</span>
+              <span style={{ color: 'var(--emerald)', fontSize: 11 }}>
+                {state.settings.strictReadOnlyMode ? '纯只读锁定' : '零模拟/不注入'}
+              </span>
             </div>
           </div>
 
@@ -275,9 +308,9 @@ export function App() {
           <div className="topbar-left">
             <h1 className="page-title">{tabTitles[tab]}</h1>
             <span className="patch-pill mono">
-              Patch {defaultDatabase.meta.patch} · {defaultDatabase.meta.augmentCount} 符文
-              {defaultDatabase.globalStatsMeta
-                ? ` · ${Math.round(defaultDatabase.globalStatsMeta.validMatches / 10000).toLocaleString('zh-CN')}万场国服胜率`
+              Patch {activeDb.meta.patch} · {activeDb.meta.augmentCount} 符文
+              {activeDb.globalStatsMeta
+                ? ` · ${Math.round(activeDb.globalStatsMeta.validMatches / 10000).toLocaleString('zh-CN')}万场国服胜率`
                 : ' · 开源免费'}
             </span>
           </div>
@@ -294,7 +327,7 @@ export function App() {
             </button>
             <button
               className="btn btn-subtle btn-sm"
-              onClick={() => setTab('calibration')}
+              onClick={() => openSettingsTab('calibration')}
             >
               <Crosshair size={14} />
               校准 ({state.settings.calibration.referenceWidth}×{state.settings.calibration.referenceHeight})
@@ -324,7 +357,7 @@ export function App() {
               {tab === 'live' && (
                 <LiveCompanionView
                   state={state}
-                  db={defaultDatabase}
+                  db={activeDb}
                   bridge={bridge}
                   onShowToast={showToast}
                   onLookupPlayer={(puuid, riotId) => {
@@ -345,20 +378,24 @@ export function App() {
               )}
               {tab === 'lookup' && (
                 <MatchLookupView
-                  db={defaultDatabase}
+                  db={activeDb}
                   bridge={bridge}
                   initialTarget={lookupTarget}
                   theme={activeTheme}
+                  horseChatPrefs={state.settings.horseChat}
+                  horseRules={state.settings.horseRules}
                   onShowToast={showToast}
                 />
               )}
-              {tab === 'database' && <DatabaseView db={defaultDatabase} />}
+              {tab === 'database' && <DatabaseView db={activeDb} />}
               {tab === 'calibration' && (
                 <CalibrationView
                   settings={state.settings}
                   connection={state.connection}
-                  db={defaultDatabase}
+                  db={activeDb}
                   bridge={bridge}
+                  initialSubTab={settingsSubTab}
+                  subTabNonce={settingsSubTabNonce}
                   onShowToast={showToast}
                 />
               )}
@@ -368,7 +405,7 @@ export function App() {
               <div style={{ position: 'sticky', top: 0 }}>
                 <OverlayHud
                   state={state}
-                  db={defaultDatabase}
+                  db={activeDb}
                   bridge={bridge}
                   embeddedPreview
                 />

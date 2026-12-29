@@ -1,4 +1,5 @@
 import { defaultDatabase } from '../data/database';
+import { normalizeHorseRules } from '../engine/horseEngine';
 import {
   createDefaultSettings,
   createDemoLiveScout,
@@ -15,6 +16,7 @@ import type {
   NormalizedRect,
   OcrScanResponse,
   PostMatchRecord,
+  RawGlobalStatsDataset,
 } from '../types/game';
 
 const SETTINGS_KEY = 'hexpilot_web_settings_v1';
@@ -26,11 +28,25 @@ const HISTORY_KEY = 'hexpilot_web_history_v1';
  */
 function createWebFallbackBridge(): HexPilotAPI {
   const listeners = new Set<(state: HexPilotStateSnapshot) => void>();
+  const statsListeners = new Set<(dataset: RawGlobalStatsDataset | null) => void>();
+  let cachedGlobalOverride: RawGlobalStatsDataset | null = null;
 
   let settings: AppSettings = createDefaultSettings();
   try {
     const saved = localStorage.getItem(SETTINGS_KEY);
-    if (saved) settings = { ...settings, ...JSON.parse(saved) };
+    if (saved) {
+      const parsed = JSON.parse(saved) as Partial<AppSettings>;
+      settings = {
+        ...settings,
+        ...parsed,
+        horseChat: {
+          ...settings.horseChat,
+          ...(parsed.horseChat || {}),
+        },
+        horseRules: normalizeHorseRules(parsed.horseRules),
+        calibration: parsed.calibration?.slots?.length === 3 ? parsed.calibration : settings.calibration,
+      };
+    }
   } catch {
     // ignore storage errors
   }
@@ -66,7 +82,11 @@ function createWebFallbackBridge(): HexPilotAPI {
     liveMatch: simulatorActive && simPhase === 'InProgress' ? { ...simLiveMatch } : null,
     lastPostMatch,
     history: [...history],
-    settings: { ...settings },
+    settings: {
+      ...settings,
+      horseChat: { ...settings.horseChat },
+      horseRules: normalizeHorseRules(settings.horseRules),
+    },
   });
 
   const emit = () => {
@@ -83,12 +103,25 @@ function createWebFallbackBridge(): HexPilotAPI {
       listeners.add(cb);
       return () => listeners.delete(cb);
     },
+    onGlobalStatsUpdated(cb) {
+      statsListeners.add(cb);
+      return () => statsListeners.delete(cb);
+    },
     async updateSettings(partial) {
       settings = {
         ...settings,
         ...partial,
+        horseChat: partial.horseChat
+          ? { ...settings.horseChat, ...partial.horseChat }
+          : settings.horseChat,
+        horseRules: partial.horseRules
+          ? normalizeHorseRules(partial.horseRules)
+          : normalizeHorseRules(settings.horseRules),
         calibration: partial.calibration ?? settings.calibration,
       };
+      if (settings.strictReadOnlyMode) {
+        settings.autoScanEnabled = false;
+      }
       try {
         localStorage.setItem(SETTINGS_KEY, JSON.stringify(settings));
       } catch {
@@ -110,7 +143,7 @@ function createWebFallbackBridge(): HexPilotAPI {
       return createDemoLiveScout(defaultDatabase);
     },
     async sendChatMessages(req) {
-      const cleanLines = (req.lines || []).map((l) => l.trim()).filter(Boolean);
+      const cleanLines = (req.lines || []).map((l) => l.trim()).filter(Boolean).slice(0, 4);
       if (cleanLines.length === 0) {
         return { ok: false, channel: 'none', sentCount: 0, message: '播报内容为空', error: '播报内容为空' };
       }
@@ -122,31 +155,31 @@ function createWebFallbackBridge(): HexPilotAPI {
       } catch {
         // ignore headless clipboard permission errors
       }
+      if (settings.strictReadOnlyMode) {
+        return {
+          ok: true,
+          channel: 'clipboard',
+          sentCount: cleanLines.length,
+          message: `纯只读安全模式：已安全复制 ${cleanLines.length} 行到剪贴板（不发起 LCU 写请求）`,
+        };
+      }
       if (req.mode === 'champ-select') {
         return {
           ok: true,
           channel: 'lcu-champ-select',
           sentCount: cleanLines.length,
-          message: `模拟发送成功：已输出 ${cleanLines.length} 行到选人聊天室（Windows 桌面端连接国服后将直发 LCU 聊天框）`,
-        };
-      }
-      if (req.mode === 'ingame') {
-        return {
-          ok: true,
-          channel: 'ingame-paste',
-          sentCount: cleanLines.length,
-          message: `已复制 ${cleanLines.length} 行（Windows 桌面端将在游戏中自动按键粘贴发送到${req.allChat ? '所有人' : '队友'}聊天框）`,
+          message: `模拟直发成功：已输出 ${cleanLines.length} 行到选人聊天室（Windows 桌面端连接国服后将通过 LCU 接口直发）`,
         };
       }
       return {
         ok: true,
         channel: 'clipboard',
         sentCount: cleanLines.length,
-        message: `已复制 ${cleanLines.length} 行播报文案到剪贴板，游戏内按 Enter → Ctrl+V 即可发送`,
+        message: `已安全复制 ${cleanLines.length} 行播报到剪贴板，游戏内按 Enter → Ctrl+V 即可发送（零模拟按键）`,
       };
     },
     async setQuickChatDraft() {
-      // Electron main process caches draft for global hotkey; no-op in browser preview
+      // Electron main process caches draft for PageDown global hotkey; no-op in browser preview
     },
     async toggleOverlay(visible) {
       settings.overlayVisible = visible ?? !settings.overlayVisible;
@@ -246,6 +279,24 @@ function createWebFallbackBridge(): HexPilotAPI {
     },
     async syncOfficialData() {
       return { ok: true, meta: defaultDatabase.meta };
+    },
+    async getGlobalStatsOverride() {
+      return cachedGlobalOverride;
+    },
+    async syncGlobalStats() {
+      const meta = defaultDatabase.globalStatsMeta;
+      const matchesWan = meta
+        ? Math.round(meta.validMatches / 10000).toLocaleString('zh-CN')
+        : '6,445';
+      for (const cb of statsListeners) cb(cachedGlobalOverride);
+      return {
+        ok: true,
+        meta: meta || undefined,
+        dataset: cachedGlobalOverride || undefined,
+        mirror: '内置离线快照（网页预览）',
+        isNewer: false,
+        message: `网页预览模式已校验当前快照（Patch ${meta?.patch || defaultDatabase.meta.patch} · ${matchesWan} 万场）；打包为 Windows 客户端后将直连 CDN 镜像拉取 czgreat/aramhex-data 最新国服胜率`,
+      };
     },
   };
 }

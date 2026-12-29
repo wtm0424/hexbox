@@ -28,6 +28,8 @@ import { renderScoreCardDataUrl } from '../engine/scoreCardCanvas';
 import type {
   DetailedMatch,
   HexPilotAPI,
+  HorseChatPreferences,
+  HorseTierRuleConfig,
   LiveTenPlayerScoutResult,
   PlayerMatchLookupResult,
   PostMatchRecord,
@@ -53,6 +55,8 @@ interface Props {
   bridge: HexPilotAPI;
   initialTarget?: LookupNavigationTarget;
   theme: 'light' | 'dark';
+  horseChatPrefs?: HorseChatPreferences;
+  horseRules?: HorseTierRuleConfig;
   onShowToast: (msg: string) => void;
 }
 
@@ -106,6 +110,8 @@ export const MatchLookupView: React.FC<Props> = ({
   bridge,
   initialTarget,
   theme,
+  horseChatPrefs,
+  horseRules,
   onShowToast,
 }) => {
   const [subMode, setSubMode] = useState<'player' | 'scout'>(initialTarget?.mode || 'player');
@@ -1593,15 +1599,18 @@ export const MatchLookupView: React.FC<Props> = ({
               allies: scoutResult.allies,
               enemies: scoutResult.enemies,
               db,
+              rules: horseRules,
             })
           : null;
 
         const handleSendScoutHorses = async () => {
           if (!scoutHorseReport) return;
           const lines = buildHorseChatLines(scoutHorseReport, {
-            scope: 'both',
-            detail: 'summary',
-            anonymous: false,
+            scope: horseChatPrefs?.scope ?? 'both',
+            detail: horseChatPrefs?.detail ?? 'summary',
+            anonymous: horseChatPrefs?.anonymous ?? true,
+            polite: horseChatPrefs?.polite ?? true,
+            rules: horseRules,
           });
           if (lines.length === 0) {
             onShowToast('当前暂无可发送的战力播报文案');
@@ -1610,10 +1619,8 @@ export const MatchLookupView: React.FC<Props> = ({
           const res = await bridge.sendChatMessages({
             lines,
             mode: 'auto',
-            allChat: false,
-            delayMs: 1800,
           });
-          onShowToast(res.message || res.error || (res.ok ? '已发送' : '发送失败'));
+          onShowToast(res.message || res.error || (res.ok ? '已完成' : '操作失败'));
         };
 
         return (
@@ -1622,7 +1629,7 @@ export const MatchLookupView: React.FC<Props> = ({
               <div className="row-wrap" style={{ justifyContent: 'space-between', gap: 10 }}>
                 <div className="row-wrap" style={{ gap: 8 }}>
                   <div style={{ fontSize: 12.5, color: 'var(--text-secondary)' }}>
-                    进入选人或对局载入后，通过国服 SGP / LCU 自动并发拉取敌我 10 人上等马 / 下等马战力；点击任意玩家直查完整个人战绩。
+                    进入选人或对局载入后，通过国服 SGP / LCU 自动并发拉取敌我 10 人上等马 / 下等马 / 牛马战力；点击任意玩家直查完整个人战绩。
                   </div>
                   {scoutHorseReport && (
                     <span
@@ -1643,9 +1650,10 @@ export const MatchLookupView: React.FC<Props> = ({
                     <button
                       className="btn btn-secondary btn-sm"
                       onClick={() => void handleSendScoutHorses()}
+                      title="按「设置中心 → 马匹与播报」偏好，选人直发 LCU 聊天室 / 局内静默复制剪贴板"
                     >
                       <Send size={13} />
-                      发送上/下等马到聊天框
+                      安全播报 / 复制战力
                     </button>
                   )}
                   <button

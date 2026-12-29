@@ -477,7 +477,12 @@ export const LiveCompanionView: React.FC<Props> = ({
           {/* Full-width Ally vs Enemy Top/Bottom Horse Board + Chat Broadcast */}
           <HorseMatchupPanel
             phase={connection.phase}
-            chatSendHotkey={settings.chatSendHotkey || 'Alt+G'}
+            chatSendHotkey={settings.chatSendHotkey || 'PageDown'}
+            horseChatPrefs={
+              settings.horseChat || { scope: 'both', detail: 'summary', polite: true, anonymous: true }
+            }
+            horseRules={settings.horseRules}
+            strictReadOnlyMode={Boolean(settings.strictReadOnlyMode)}
             simulatorActive={connection.simulatorActive}
             lcuConnected={connection.lcuConnected}
             champSelectTeammates={champSelect.teammates}
@@ -959,7 +964,12 @@ export const LiveCompanionView: React.FC<Props> = ({
           {/* In-Game Ally vs Enemy Top/Bottom Horse Board + Game Chat Sender */}
           <HorseMatchupPanel
             phase={connection.phase}
-            chatSendHotkey={settings.chatSendHotkey || 'Alt+G'}
+            chatSendHotkey={settings.chatSendHotkey || 'PageDown'}
+            horseChatPrefs={
+              settings.horseChat || { scope: 'both', detail: 'summary', polite: true, anonymous: true }
+            }
+            horseRules={settings.horseRules}
+            strictReadOnlyMode={Boolean(settings.strictReadOnlyMode)}
             simulatorActive={connection.simulatorActive}
             lcuConnected={connection.lcuConnected}
             liveScout={liveScout}

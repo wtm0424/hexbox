@@ -532,7 +532,7 @@ export class LcuService {
     const cleanLines = lines
       .map((l) => l.trim())
       .filter(Boolean)
-      .slice(0, 8);
+      .slice(0, 4);
     if (cleanLines.length === 0) {
       return { ok: false, sentCount: 0, error: '发送内容为空' };
     }
@@ -551,7 +551,7 @@ export class LcuService {
         return {
           ok: false,
           sentCount: 0,
-          error: '未找到活跃的选人/房间聊天室（进入选人阶段后即可直发，对局内请使用「游戏内聊天框输入」）',
+          error: '未找到活跃的选人/房间聊天室（进入选人阶段后即可直发，对局内请使用「复制播报」后自行粘贴）',
         };
       }
 
@@ -566,7 +566,7 @@ export class LcuService {
         );
         sent++;
         if (i < cleanLines.length - 1) {
-          await new Promise((r) => setTimeout(r, 380));
+          await new Promise((r) => setTimeout(r, 650));
         }
       }
       return { ok: true, sentCount: sent, conversationType: target.type };

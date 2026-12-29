@@ -119,14 +119,29 @@ export const OverlayHud: React.FC<Props> = ({
           ? teammateProfilesToScoutPlayers(champSelect.teammates, 'ally')
           : [];
     const enemies = liveScout?.ok ? liveScout.enemies : [];
-    return evaluateHorseMatchup({ allies, enemies, db });
-  }, [liveScout, champSelect?.teammates, db]);
+    return evaluateHorseMatchup({ allies, enemies, db, rules: settings.horseRules });
+  }, [liveScout, champSelect?.teammates, db, settings.horseRules]);
+
+  useEffect(() => {
+    const unsub = bridge.onToast?.((msg) => {
+      if (msg) setLocalMsg(msg);
+    });
+    return () => unsub?.();
+  }, [bridge]);
 
   const handleQuickSendHorseChat = async () => {
+    const prefs = settings.horseChat || {
+      scope: 'both' as const,
+      detail: 'summary' as const,
+      polite: true,
+      anonymous: true,
+    };
     const lines = buildHorseChatLines(horseReport, {
-      scope: 'both',
-      detail: 'summary',
-      anonymous: false,
+      scope: prefs.scope,
+      detail: prefs.detail,
+      anonymous: prefs.anonymous,
+      polite: prefs.polite,
+      rules: settings.horseRules,
     });
     if (lines.length === 0) {
       setLocalMsg('暂无可播报的马匹战力数据');
@@ -137,10 +152,8 @@ export const OverlayHud: React.FC<Props> = ({
       const res = await bridge.sendChatMessages({
         lines,
         mode: 'auto',
-        allChat: false,
-        delayMs: 0,
       });
-      setLocalMsg(res.message || res.error || '已发送');
+      setLocalMsg(res.message || res.error || '已复制到剪贴板');
     } finally {
       setSendingChat(false);
     }
@@ -397,7 +410,7 @@ export const OverlayHud: React.FC<Props> = ({
                     onClick={() => void handleQuickSendHorseChat()}
                   >
                     <Send size={11} />
-                    {sendingChat ? '发送中' : `发聊天 (${settings.chatSendHotkey || 'Alt+G'})`}
+                    {sendingChat ? '处理中' : `发选人 (${settings.chatSendHotkey || 'PageDown'})`}
                   </button>
                 </div>
                 {horseReport.allies.topHorse && (
@@ -463,7 +476,7 @@ export const OverlayHud: React.FC<Props> = ({
                 <button
                   className={`btn btn-sm ${settings.autoScanEnabled ? 'btn-emerald' : 'btn-secondary'}`}
                   style={{ fontSize: 11, padding: '5px 8px' }}
-                  title="开启后对局中每 2.5 秒自动检测屏幕三选一卡片"
+                  title="默认关闭以零后台占用（按 Alt+F 随时手动识别）；开启后每 4.5 秒仅在画面变化时自动检测"
                   onClick={() => bridge.updateSettings({ autoScanEnabled: !settings.autoScanEnabled })}
                 >
                   自动:{settings.autoScanEnabled ? '开' : '关'}
@@ -708,7 +721,7 @@ export const OverlayHud: React.FC<Props> = ({
                     onClick={() => void handleQuickSendHorseChat()}
                   >
                     <Send size={11} />
-                    {sendingChat ? '发送中' : `发聊天 (${settings.chatSendHotkey || 'Alt+G'})`}
+                    {sendingChat ? '处理中' : `复制播报 (${settings.chatSendHotkey || 'PageDown'})`}
                   </button>
                 </div>
                 {horseReport.allies.topHorse && (

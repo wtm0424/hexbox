@@ -7,11 +7,11 @@ files:
   - dist/**/*
   - dist-electron/**/*
   - electron/scripts/winrt-ocr.ps1
-  - electron/scripts/send-game-chat.ps1
+  - build/icon.png
   - package.json
 asarUnpack:
   - electron/scripts/winrt-ocr.ps1
-  - electron/scripts/send-game-chat.ps1
+  - build/icon.png
 win:
   icon: build/icon.ico
   target:

@@ -3,10 +3,10 @@ import {
   AlertTriangle,
   Copy,
   Crown,
-  Keyboard,
   MessageSquare,
   RefreshCw,
   Send,
+  ShieldCheck,
   Swords,
   Users,
 } from 'lucide-react';
@@ -14,6 +14,7 @@ import type { GameDatabase } from '../data/database';
 import {
   buildHorseChatLines,
   evaluateHorseMatchup,
+  normalizeHorseRules,
   teammateProfilesToScoutPlayers,
   type HorseChatDetail,
   type HorseChatScope,
@@ -24,6 +25,7 @@ import type {
   ChatSendMode,
   GamePhase,
   HexPilotAPI,
+  HorseTierRuleConfig,
   LiveTenPlayerScoutResult,
   TeammateProfile,
 } from '../types/game';
@@ -32,6 +34,14 @@ import { SafeIcon } from './Badges';
 interface Props {
   phase: GamePhase;
   chatSendHotkey: string;
+  horseChatPrefs: {
+    scope: HorseChatScope;
+    detail: HorseChatDetail;
+    polite: boolean;
+    anonymous: boolean;
+  };
+  horseRules?: HorseTierRuleConfig;
+  strictReadOnlyMode: boolean;
   simulatorActive: boolean;
   lcuConnected: boolean;
   champSelectTeammates?: TeammateProfile[];
@@ -48,6 +58,9 @@ interface Props {
 export const HorseMatchupPanel: React.FC<Props> = ({
   phase,
   chatSendHotkey,
+  horseChatPrefs,
+  horseRules,
+  strictReadOnlyMode,
   simulatorActive,
   lcuConnected,
   champSelectTeammates,
@@ -60,12 +73,20 @@ export const HorseMatchupPanel: React.FC<Props> = ({
   onLookupPlayer,
   onOpenLiveScout,
 }) => {
-  const [scope, setScope] = useState<HorseChatScope>('both');
-  const [detail, setDetail] = useState<HorseChatDetail>('summary');
-  const [anonymous, setAnonymous] = useState(false);
-  const [allChat, setAllChat] = useState(false);
+  const { scope, detail, anonymous, polite } = horseChatPrefs;
+  const normRules = useMemo(() => normalizeHorseRules(horseRules), [horseRules]);
   const [customText, setCustomText] = useState<string | null>(null);
   const [sendingMode, setSendingMode] = useState<ChatSendMode | null>(null);
+
+  const patchHorsePrefs = (partial: Partial<Props['horseChatPrefs']>) => {
+    setCustomText(null);
+    void bridge.updateSettings({
+      horseChat: {
+        ...horseChatPrefs,
+        ...partial,
+      },
+    });
+  };
 
   // Prefer SGP/LCU 10-player scout when available; fall back to ChampSelect teammates so allies render instantly
   const { alliesInput, enemiesInput } = useMemo(() => {
@@ -86,14 +107,14 @@ export const HorseMatchupPanel: React.FC<Props> = ({
         allies: alliesInput,
         enemies: enemiesInput,
         db,
+        rules: normRules,
       }),
-    [alliesInput, enemiesInput, db]
+    [alliesInput, enemiesInput, db, normRules]
   );
 
-  // If user chose 'enemies' or 'both' when no enemy stats exist yet, buildHorseChatLines gracefully outputs available side
   const autoLines = useMemo(
-    () => buildHorseChatLines(report, { scope, detail, anonymous }),
-    [report, scope, detail, anonymous]
+    () => buildHorseChatLines(report, { scope, detail, anonymous, polite, rules: normRules }),
+    [report, scope, detail, anonymous, polite, normRules]
   );
 
   const autoText = useMemo(() => autoLines.join('\n'), [autoLines]);
@@ -105,14 +126,14 @@ export const HorseMatchupPanel: React.FC<Props> = ({
         .split(/\r?\n/)
         .map((l) => l.trim())
         .filter(Boolean)
-        .slice(0, 6),
+        .slice(0, 4),
     [displayText]
   );
 
-  // Sync prepared draft to Electron main process so pressing global hotkey (Alt+G) inside game sends it immediately
+  // Sync prepared draft to Electron main process so pressing PageDown uses the exact drafted lines
   useEffect(() => {
-    void bridge.setQuickChatDraft({ lines: activeLines, allChat });
-  }, [bridge, activeLines, allChat]);
+    void bridge.setQuickChatDraft({ lines: activeLines });
+  }, [bridge, activeLines]);
 
   const handleSend = async (mode: ChatSendMode) => {
     if (activeLines.length === 0) {
@@ -124,10 +145,8 @@ export const HorseMatchupPanel: React.FC<Props> = ({
       const res = await bridge.sendChatMessages({
         lines: activeLines,
         mode,
-        allChat,
-        delayMs: mode === 'ingame' ? 1800 : 0,
       });
-      onShowToast(res.message || res.error || (res.ok ? '已发送' : '发送失败'));
+      onShowToast(res.message || res.error || (res.ok ? '已完成' : '操作失败'));
     } finally {
       setSendingMode(null);
     }
@@ -199,7 +218,7 @@ export const HorseMatchupPanel: React.FC<Props> = ({
                     <div className="row" style={{ gap: 4 }}>
                       <Crown size={12} color="var(--emerald)" />
                       <span style={{ fontSize: 11, fontWeight: 800, color: 'var(--emerald)' }}>
-                        {isEnemy ? '敌方上等马' : '我方上等马'}
+                        {isEnemy ? `敌方${normRules.labels.top}` : `我方${normRules.labels.top}`}
                       </span>
                       <span className="mono" style={{ fontSize: 11, fontWeight: 700, marginLeft: 'auto' }}>
                         {side.topHorse.horseScore}分
@@ -238,11 +257,11 @@ export const HorseMatchupPanel: React.FC<Props> = ({
                       <span style={{ fontSize: 11, fontWeight: 800, color: 'var(--coral)' }}>
                         {isEnemy
                           ? side.bottomHorse.horseTier === 'bottom'
-                            ? '敌方牛马'
-                            : '敌方下等马'
+                            ? `敌方${normRules.labels.bottom}`
+                            : `敌方${normRules.labels.lower}`
                           : side.bottomHorse.horseTier === 'bottom'
-                            ? '我方牛马'
-                            : '我方下等马'}
+                            ? `我方${normRules.labels.bottom}`
+                            : `我方${normRules.labels.lower}`}
                       </span>
                       <span className="mono" style={{ fontSize: 11, fontWeight: 700, marginLeft: 'auto' }}>
                         {side.bottomHorse.horseScore}分
@@ -356,9 +375,9 @@ export const HorseMatchupPanel: React.FC<Props> = ({
                       fontSize: 14,
                       fontWeight: 800,
                       color:
-                        p.horseScore >= 76
+                        p.horseScore >= normRules.thresholds.topMin
                           ? 'var(--emerald)'
-                          : p.horseScore < 42
+                          : p.horseScore < normRules.thresholds.midMin
                             ? 'var(--coral)'
                             : 'var(--gold-bright)',
                       flexShrink: 0,
@@ -381,7 +400,7 @@ export const HorseMatchupPanel: React.FC<Props> = ({
         <div className="row-wrap" style={{ gap: 8 }}>
           <div className="panel-title">
             <Users size={16} color="var(--gold-bright)" />
-            敌我马匹战力榜 · 上等马 / 下等马 / 牛马
+            敌我马匹战力榜 · {normRules.labels.top} / {normRules.labels.lower} / {normRules.labels.bottom}
           </div>
           <span
             className={`tag-chip ${
@@ -438,10 +457,7 @@ export const HorseMatchupPanel: React.FC<Props> = ({
                   key={val}
                   className={scope === val ? 'active' : ''}
                   style={{ padding: '3px 8px', fontSize: 11.5 }}
-                  onClick={() => {
-                    setScope(val);
-                    setCustomText(null);
-                  }}
+                  onClick={() => patchHorsePrefs({ scope: val })}
                 >
                   {label}
                 </button>
@@ -452,53 +468,45 @@ export const HorseMatchupPanel: React.FC<Props> = ({
               <button
                 className={detail === 'summary' ? 'active' : ''}
                 style={{ padding: '3px 8px', fontSize: 11.5 }}
-                onClick={() => {
-                  setDetail('summary');
-                  setCustomText(null);
-                }}
+                onClick={() => patchHorsePrefs({ detail: 'summary' })}
               >
                 精简(上等/牛马)
               </button>
               <button
                 className={detail === 'full' ? 'active' : ''}
                 style={{ padding: '3px 8px', fontSize: 11.5 }}
-                onClick={() => {
-                  setDetail('full');
-                  setCustomText(null);
-                }}
+                onClick={() => patchHorsePrefs({ detail: 'full' })}
               >
                 全队明细
               </button>
             </div>
           </div>
 
-          <div className="row-wrap" style={{ gap: 8 }}>
+          <div className="row-wrap" style={{ gap: 10 }}>
             <label
               className="row"
-              style={{ gap: 4, fontSize: 11.5, color: 'var(--text-secondary)', cursor: 'pointer' }}
-              title="隐藏玩家游戏名，只播报英雄名，避免点名尴尬"
+              style={{ gap: 4, fontSize: 11.5, color: 'var(--emerald)', fontWeight: 600, cursor: 'pointer' }}
+              title="开启后将聊天播报文案中的「牛马/下等马」替换为「状态低迷/核心大腿」，有效降低被队友举报禁言风险（界面自己看仍保留原版马匹评级）"
             >
               <input
                 type="checkbox"
-                checked={anonymous}
-                onChange={(e) => {
-                  setAnonymous(e.target.checked);
-                  setCustomText(null);
-                }}
+                checked={polite}
+                onChange={(e) => patchHorsePrefs({ polite: e.target.checked })}
               />
-              仅报英雄名
+              <ShieldCheck size={13} />
+              文明防举报文案
             </label>
             <label
               className="row"
               style={{ gap: 4, fontSize: 11.5, color: 'var(--text-secondary)', cursor: 'pointer' }}
-              title="对局内发送时使用 Shift+Enter 发送到所有人频道；不勾选则默认发给队友"
+              title="隐藏玩家游戏名，只播报英雄名，避免点名引发举报"
             >
               <input
                 type="checkbox"
-                checked={allChat}
-                onChange={(e) => setAllChat(e.target.checked)}
+                checked={anonymous}
+                onChange={(e) => patchHorsePrefs({ anonymous: e.target.checked })}
               />
-              所有人频道
+              仅报英雄名
             </label>
           </div>
         </div>
@@ -514,34 +522,35 @@ export const HorseMatchupPanel: React.FC<Props> = ({
         <div className="row-wrap" style={{ justifyContent: 'space-between', marginTop: 9, gap: 8 }}>
           <div className="row-wrap" style={{ gap: 7 }}>
             <button
-              className={`btn btn-sm ${phase === 'ChampSelect' ? 'btn-primary' : 'btn-secondary'}`}
-              disabled={sendingMode !== null || activeLines.length === 0}
+              className={`btn btn-sm ${
+                !strictReadOnlyMode && phase === 'ChampSelect' ? 'btn-primary' : 'btn-secondary'
+              }`}
+              disabled={strictReadOnlyMode || sendingMode !== null || activeLines.length === 0}
               onClick={() => void handleSend('champ-select')}
-              title="通过拳头官方本机 LCU 聊天接口直接发到选人阶段聊天室（不抢焦点、不模拟按键）"
+              title={
+                strictReadOnlyMode
+                  ? '已在「设置中心 → 常规与安全」开启纯只读安全模式，禁止一切 LCU 写请求；请使用右侧剪贴板复制'
+                  : '通过拳头官方本机 LCU 聊天接口直接发到选人阶段聊天室（零按键模拟、650ms 防限流、5秒冷却）'
+              }
             >
               <Send size={13} />
-              {sendingMode === 'champ-select' ? '发送中...' : '直发选人聊天室 (LCU)'}
+              {strictReadOnlyMode
+                ? '直发已锁定 (纯只读模式)'
+                : sendingMode === 'champ-select'
+                  ? '发送中...'
+                  : '直发选人聊天室 (LCU)'}
             </button>
 
             <button
-              className={`btn btn-sm ${phase === 'InProgress' ? 'btn-primary' : 'btn-secondary'}`}
-              disabled={sendingMode !== null || activeLines.length === 0}
-              onClick={() => void handleSend('ingame')}
-              title="1.8秒后自动切回英雄联盟游戏窗口，使用安全剪贴板 + 扫描码逐行输入聊天框（不读内存、不注入）"
-            >
-              <Keyboard size={13} />
-              {sendingMode === 'ingame'
-                ? '正在输入游戏聊天框...'
-                : `切回游戏自动输入 (${allChat ? '所有人' : '队友'})`}
-            </button>
-
-            <button
-              className="btn btn-subtle btn-sm"
+              className={`btn btn-sm ${
+                strictReadOnlyMode || phase === 'InProgress' ? 'btn-primary' : 'btn-secondary'
+              }`}
               disabled={activeLines.length === 0}
               onClick={() => void handleSend('clipboard')}
+              title="零模拟按键、不碰游戏窗口句柄：一键写入剪贴板，在游戏内自行按 Enter → Ctrl+V 发送（防误触、零反作弊风险）"
             >
               <Copy size={13} />
-              复制文案
+              一键复制到剪贴板（局内 Enter → Ctrl+V）
             </button>
 
             {customText !== null && (
@@ -555,7 +564,8 @@ export const HorseMatchupPanel: React.FC<Props> = ({
           </div>
 
           <span className="mono" style={{ fontSize: 11, color: 'var(--text-muted)' }}>
-            游戏内按 <strong>{chatSendHotkey}</strong> 无需切屏直接发送（共 {activeLines.length} 行）
+            按 <strong>{chatSendHotkey}</strong>{' '}
+            {strictReadOnlyMode ? '静默复制到剪贴板' : '选人直发 / 局内静默复制'}（共 {activeLines.length} 行 · 零模拟按键）
           </span>
         </div>
       </div>

@@ -1,4 +1,5 @@
 import { app, desktopCapturer, nativeImage, screen } from 'electron';
+import crypto from 'node:crypto';
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
@@ -31,6 +32,7 @@ async function resolveOcrScriptPath(): Promise<string> {
 
 export class OcrService {
   private db: GameDatabase;
+  private lastAutoFrameHash = '';
 
   constructor(db: GameDatabase) {
     this.db = db;
@@ -80,7 +82,8 @@ export class OcrService {
   }
 
   async scanScreenSlots(
-    slots: [NormalizedRect, NormalizedRect, NormalizedRect]
+    slots: [NormalizedRect, NormalizedRect, NormalizedRect],
+    isAuto = false
   ): Promise<OcrScanResponse> {
     const start = Date.now();
     const capture = await this.capturePrimaryScreen();
@@ -99,6 +102,21 @@ export class OcrService {
       const px = normalizedToPixels(rect, capture.width!, capture.height!);
       return fullImage.crop(px).toPNG();
     });
+
+    if (isAuto) {
+      const hash = crypto.createHash('sha1');
+      for (const b of buffers) hash.update(b);
+      const digest = hash.digest('hex');
+      if (digest === this.lastAutoFrameHash) {
+        return {
+          ok: true,
+          slots: [],
+          elapsedMs: Date.now() - start,
+          engine: this.getEngineName(),
+        };
+      }
+      this.lastAutoFrameHash = digest;
+    }
 
     return this.recognizePngBuffers(buffers, start, capture.dataUrl);
   }
