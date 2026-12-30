@@ -588,6 +588,8 @@ async function triggerQuickHorseChatSend(): Promise<void> {
     {
       lines,
       mode: 'auto',
+      allChat: false,
+      focusGame: false,
     },
     activePhase,
     settings.strictReadOnlyMode

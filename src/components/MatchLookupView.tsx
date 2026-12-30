@@ -1619,8 +1619,10 @@ export const MatchLookupView: React.FC<Props> = ({
           const res = await bridge.sendChatMessages({
             lines,
             mode: 'auto',
+            allChat: false,
+            focusGame: true,
           });
-          onShowToast(res.message || res.error || (res.ok ? '已完成' : '操作失败'));
+          onShowToast(res.message || res.error || (res.ok ? '已发送' : '操作失败'));
         };
 
         return (
@@ -1650,10 +1652,10 @@ export const MatchLookupView: React.FC<Props> = ({
                     <button
                       className="btn btn-secondary btn-sm"
                       onClick={() => void handleSendScoutHorses()}
-                      title="按「设置中心 → 马匹与播报」偏好，选人直发 LCU 聊天室 / 局内静默复制剪贴板"
+                      title="选人阶段直发 LCU 聊天室；对局内自动切回游戏并通过 Unicode 一键发队内"
                     >
                       <Send size={13} />
-                      安全播报 / 复制战力
+                      一键发到游戏内
                     </button>
                   )}
                   <button

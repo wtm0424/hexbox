@@ -501,19 +501,22 @@ export interface HexPilotStateSnapshot {
   settings: AppSettings;
 }
 
-export type ChatSendMode = 'auto' | 'champ-select' | 'clipboard';
+export type ChatSendMode = 'auto' | 'champ-select' | 'in-game' | 'clipboard';
 
 export interface ChatSendRequest {
   lines: string[];
   mode: ChatSendMode;
+  allChat?: boolean;
+  focusGame?: boolean;
 }
 
 export interface ChatSendResponse {
   ok: boolean;
-  channel: 'lcu-champ-select' | 'clipboard' | 'none';
+  channel: 'lcu-champ-select' | 'in-game-unicode' | 'clipboard' | 'none';
   sentCount: number;
   message: string;
   error?: string;
+  uipiBlocked?: boolean;
 }
 
 export interface GlobalStatsSyncResponse {

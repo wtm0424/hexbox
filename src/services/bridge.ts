@@ -168,21 +168,30 @@ function createWebFallbackBridge(): HexPilotAPI {
       if (cleanLines.length === 0) {
         return { ok: false, channel: 'none', sentCount: 0, message: '播报内容为空', error: '播报内容为空' };
       }
-      const joined = formatClipboardBroadcast(cleanLines);
-      const isSingleLine = !joined.includes('\n');
-      try {
-        if (typeof navigator !== 'undefined' && navigator.clipboard?.writeText) {
-          await navigator.clipboard.writeText(joined);
+      if (req.mode === 'clipboard') {
+        const joined = formatClipboardBroadcast(cleanLines);
+        const isSingleLine = !joined.includes('\n');
+        try {
+          if (typeof navigator !== 'undefined' && navigator.clipboard?.writeText) {
+            await navigator.clipboard.writeText(joined);
+          }
+        } catch {
+          // ignore headless clipboard permission errors
         }
-      } catch {
-        // ignore headless clipboard permission errors
-      }
-      if (settings.strictReadOnlyMode) {
         return {
           ok: true,
           channel: 'clipboard',
           sentCount: cleanLines.length,
-          message: `纯只读安全模式：已复制${isSingleLine ? '单行文案' : `${cleanLines.length} 行文案`}到剪贴板（不发起 LCU 写请求）`,
+          message: `已复制${isSingleLine ? '单行文案' : `${cleanLines.length} 行文案`}到剪贴板（可粘贴至开黑群/选人框）`,
+        };
+      }
+      if (settings.strictReadOnlyMode) {
+        return {
+          ok: false,
+          channel: 'none',
+          sentCount: 0,
+          message: '当前已开启「纯只读安全模式」，请在设置中心关闭后再一键发送',
+          error: '纯只读安全模式已开启',
         };
       }
       if (req.mode === 'champ-select' || (req.mode === 'auto' && simPhase === 'ChampSelect')) {
@@ -195,12 +204,9 @@ function createWebFallbackBridge(): HexPilotAPI {
       }
       return {
         ok: true,
-        channel: 'clipboard',
+        channel: 'in-game-unicode',
         sentCount: cleanLines.length,
-        message:
-          simPhase === 'InProgress'
-            ? `已复制${isSingleLine ? '单行文案' : `${cleanLines.length} 行文案`}到剪贴板（提示：LOL 局内原生禁用外部 Ctrl+V 粘贴，可贴至开黑群/语音，或直接看悬浮窗）`
-            : `已复制${isSingleLine ? '单行文案' : `${cleanLines.length} 行文案`}到剪贴板（选人聊天框/开黑群可直接粘贴）`,
+        message: `模拟局内直发成功：已通过 Unicode 输入 ${cleanLines.length} 行到${req.allChat ? '全体聊天 (/all)' : '队内聊天'}`,
       };
     },
     async setQuickChatDraft() {

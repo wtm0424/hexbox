@@ -133,20 +133,27 @@ export const HorseMatchupPanel: React.FC<Props> = ({
     void bridge.setQuickChatDraft({ lines: activeLines });
   }, [bridge, activeLines]);
 
-  const handleSend = async (mode: ChatSendMode) => {
+  const [sendingTag, setSendingTag] = useState<string | null>(null);
+
+  const handleSend = async (mode: ChatSendMode, allChat = false) => {
     if (activeLines.length === 0) {
       onShowToast('当前暂无可发送的战力播报文案');
       return;
     }
+    const tag = `${mode}:${allChat ? 'all' : 'team'}`;
+    setSendingTag(tag);
     setSendingMode(mode);
     try {
       const res = await bridge.sendChatMessages({
         lines: activeLines,
         mode,
+        allChat,
+        focusGame: true,
       });
-      onShowToast(res.message || res.error || (res.ok ? '已完成' : '操作失败'));
+      onShowToast(res.message || res.error || (res.ok ? '已发送' : '操作失败'));
     } finally {
       setSendingMode(null);
+      setSendingTag(null);
     }
   };
 
@@ -519,53 +526,69 @@ export const HorseMatchupPanel: React.FC<Props> = ({
 
         <div className="row-wrap" style={{ justifyContent: 'space-between', marginTop: 9, gap: 8 }}>
           <div className="row-wrap" style={{ gap: 7 }}>
-            <button
-              className={`btn btn-sm ${
-                !strictReadOnlyMode && phase === 'ChampSelect' ? 'btn-primary' : 'btn-secondary'
-              }`}
-              disabled={strictReadOnlyMode || sendingMode !== null || activeLines.length === 0}
-              onClick={() => void handleSend('champ-select')}
-              title={
-                strictReadOnlyMode
-                  ? '已在「设置中心 → 常规与安全」开启纯只读安全模式，禁止一切 LCU 写请求；请使用右侧复制'
-                  : '通过拳头官方本机 LCU 聊天接口直接发到选人阶段聊天室（实测直达、零按键模拟、650ms 防限流、5秒冷却）'
-              }
-            >
-              <Send size={13} />
-              {strictReadOnlyMode
-                ? '直发已锁定 (纯只读模式)'
-                : sendingMode === 'champ-select'
-                  ? '发送中...'
-                  : '直发选人聊天室 (LCU)'}
-            </button>
+            {phase === 'ChampSelect' ? (
+              <button
+                className={`btn btn-sm ${!strictReadOnlyMode ? 'btn-primary' : 'btn-secondary'}`}
+                disabled={strictReadOnlyMode || sendingMode !== null || activeLines.length === 0}
+                onClick={() => void handleSend('champ-select', false)}
+                title={
+                  strictReadOnlyMode
+                    ? '已在「设置中心 → 常规与安全」开启纯只读安全模式，关闭后可直发选人聊天室'
+                    : '通过拳头官方本机 LCU 聊天接口直接发到选人阶段聊天室（650ms 防限流、冷却保护）'
+                }
+              >
+                <Send size={13} />
+                {strictReadOnlyMode
+                  ? '直发已锁定 (纯只读模式)'
+                  : sendingTag === 'champ-select:team'
+                    ? '发送中...'
+                    : '直发选人聊天室 (LCU)'}
+              </button>
+            ) : (
+              <>
+                <button
+                  className={`btn btn-sm ${!strictReadOnlyMode ? 'btn-primary' : 'btn-secondary'}`}
+                  disabled={strictReadOnlyMode || sendingMode !== null || activeLines.length === 0}
+                  onClick={() => void handleSend('in-game', false)}
+                  title={
+                    strictReadOnlyMode
+                      ? '已在「设置中心 → 常规与安全」开启纯只读安全模式，关闭后可一键发到游戏内'
+                      : '自动切回《英雄联盟》对局窗口并通过 Windows Unicode 逐行直输队内聊天（无需 Ctrl+V，不依赖输入法）'
+                  }
+                >
+                  <Send size={13} />
+                  {strictReadOnlyMode
+                    ? '局内直发已锁定 (纯只读)'
+                    : sendingTag === 'in-game:team'
+                      ? '正在发往游戏...'
+                      : '一键发到游戏内 (队内)'}
+                </button>
+
+                <button
+                  className="btn btn-secondary btn-sm"
+                  disabled={strictReadOnlyMode || sendingMode !== null || activeLines.length === 0}
+                  onClick={() => void handleSend('in-game', true)}
+                  title={
+                    strictReadOnlyMode
+                      ? '已在「设置中心 → 常规与安全」开启纯只读安全模式'
+                      : '自动切回《英雄联盟》对局窗口并在每行前自动加 /all 发到全体聊天'
+                  }
+                >
+                  <Send size={13} />
+                  {sendingTag === 'in-game:all' ? '正在发全体...' : '一键发全体 (/all)'}
+                </button>
+              </>
+            )}
 
             <button
-              className={`btn btn-sm ${
-                strictReadOnlyMode || phase !== 'ChampSelect' ? 'btn-primary' : 'btn-secondary'
-              }`}
+              className="btn btn-subtle btn-sm"
               disabled={activeLines.length === 0}
-              onClick={() => void handleSend('clipboard')}
-              title="写入系统剪贴板（精简模式自动合并为单行，避免换行截断；可直接贴至选人聊天框或 QQ/微信/KOOK 开黑群）"
+              onClick={() => void handleSend('clipboard', false)}
+              title="复制到系统剪贴板（用于粘贴到 QQ/微信/KOOK 开黑群或选人框）"
             >
               <Copy size={13} />
-              {phase === 'ChampSelect'
-                ? '复制单行文案（选人框 / 开黑群）'
-                : '复制文案（开黑群 / 语音房）'}
+              复制给开黑群
             </button>
-
-            {activeLines.length >= 2 && (
-              <button
-                className="btn btn-subtle btn-sm"
-                onClick={() => {
-                  void bridge
-                    .sendChatMessages({ lines: [activeLines[0]], mode: 'clipboard' })
-                    .then((res) => onShowToast(res.message || '已复制第 1 条'));
-                }}
-                title="仅复制第一行（如仅复制我方马匹）"
-              >
-                仅复制第1条
-              </button>
-            )}
 
             {customText !== null && (
               <button
@@ -579,7 +602,7 @@ export const HorseMatchupPanel: React.FC<Props> = ({
 
           <span className="mono" style={{ fontSize: 11, color: 'var(--text-muted)' }}>
             按 <strong>{chatSendHotkey}</strong>{' '}
-            {strictReadOnlyMode ? '静默复制剪贴板' : '选人直发 LCU / 局内复制'}（共 {activeLines.length} 行 · 零模拟按键）
+            {strictReadOnlyMode ? '纯只读已锁定' : '选人直发 / 游戏前台直发队内'}（共 {activeLines.length} 行）
           </span>
         </div>
 
@@ -596,10 +619,7 @@ export const HorseMatchupPanel: React.FC<Props> = ({
               lineHeight: 1.5,
             }}
           >
-            <strong>局内粘贴说明：</strong>《英雄联盟》对局进程原生限制外部剪贴板{' '}
-            <span className="mono">Ctrl+V</span> 粘贴（且本工具为防团战误触与反作弊已彻底移除模拟按键）。推荐在
-            <strong>选人阶段点「直发选人聊天室」</strong>直接发给队友；进入对局后可直接看
-            <strong>游戏旁悬浮窗</strong>，或点复制发到 QQ/微信/KOOK 开黑群。
+            <strong>局内一键发送说明：</strong>点击「一键发到游戏内」将自动切回《英雄联盟》对局窗口，通过 Windows Unicode 逐行输入（绕过局内禁用 <span className="mono">Ctrl+V</span> 限制，且不依赖中文输入法）。若因国服 WeGame 管理员权限隔离导致游戏内无文字，请右键<strong>「以管理员身份运行」</strong>HexPilot 后重试。
           </div>
         )}
       </div>

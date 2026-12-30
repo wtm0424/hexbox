@@ -160,7 +160,7 @@ export function App() {
           </div>
           <div>
             <div className="brand-title">HexPilot</div>
-            <div className="brand-sub mono">v1.6.1 · 数据 {activeDb.meta.patch}</div>
+            <div className="brand-sub mono">v1.6.2 · 数据 {activeDb.meta.patch}</div>
           </div>
         </div>
 

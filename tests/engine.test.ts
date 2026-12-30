@@ -663,7 +663,7 @@ describe('Online Global Win-Rate Sync & Hot-Reload', () => {
 });
 
 describe('Windows Anti-Cheat & Safe Settings Defaults', () => {
-  it('keeps winrt-ocr.ps1 pure 7-bit ASCII, removes SendInput script, and enforces safe defaults', async () => {
+  it('keeps PowerShell scripts pure 7-bit ASCII, enforces Unicode/UIPI chat guards, and sets safe defaults', async () => {
     const fs = await import('node:fs/promises');
     const path = await import('node:path');
     const { createDefaultSettings } = await import('../src/engine/simulator');
@@ -704,11 +704,18 @@ describe('Windows Anti-Cheat & Safe Settings Defaults', () => {
     for (let i = 0; i < content.length; i++) {
       expect(content.charCodeAt(i), `winrt-ocr.ps1 char index ${i}`).toBeLessThan(128);
     }
-    const removedScriptExists = await fs
-      .access(path.resolve(process.cwd(), 'electron/scripts/send-game-chat.ps1'))
-      .then(() => true)
-      .catch(() => false);
-    expect(removedScriptExists).toBe(false);
+
+    const chatScript = await fs.readFile(
+      path.resolve(process.cwd(), 'electron/scripts/send-game-chat.ps1'),
+      'utf8'
+    );
+    for (let i = 0; i < chatScript.length; i++) {
+      expect(chatScript.charCodeAt(i), `send-game-chat.ps1 char index ${i}`).toBeLessThan(128);
+    }
+    expect(chatScript).toContain('KEYEVENTF_UNICODE');
+    expect(chatScript).toContain('GetForegroundWindow');
+    expect(chatScript).toContain('UIPI_BLOCKED');
+    expect(chatScript).not.toContain('Clipboard');
   });
 });
 

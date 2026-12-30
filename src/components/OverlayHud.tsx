@@ -149,7 +149,10 @@ export const OverlayHud: React.FC<Props> = ({
     return () => unsub?.();
   }, [bridge]);
 
-  const handleQuickSendHorseChat = async () => {
+  const handleQuickSendHorseChat = async (
+    mode: 'auto' | 'champ-select' | 'in-game' = 'auto',
+    allChat = false
+  ) => {
     const prefs = settings.horseChat || {
       scope: 'both' as const,
       detail: 'summary' as const,
@@ -171,9 +174,11 @@ export const OverlayHud: React.FC<Props> = ({
     try {
       const res = await bridge.sendChatMessages({
         lines,
-        mode: 'auto',
+        mode,
+        allChat,
+        focusGame: true,
       });
-      setLocalMsg(res.message || res.error || '已复制到剪贴板');
+      setLocalMsg(res.message || res.error || (res.ok ? '已发送' : '发送失败'));
     } finally {
       setSendingChat(false);
     }
@@ -428,14 +433,23 @@ export const OverlayHud: React.FC<Props> = ({
                   <button
                     className="btn btn-secondary btn-sm"
                     style={{ padding: '2px 7px', fontSize: 10.5 }}
-                    disabled={sendingChat}
-                    title="通过官方 LCU 接口直发到选人聊天室"
-                    onClick={() => void handleQuickSendHorseChat()}
+                    disabled={sendingChat || settings.strictReadOnlyMode}
+                    title={
+                      settings.strictReadOnlyMode
+                        ? '已开启纯只读安全模式，请在设置中心关闭'
+                        : '通过官方 LCU 接口直发到选人聊天室'
+                    }
+                    onClick={() => void handleQuickSendHorseChat('champ-select', false)}
                   >
                     <Send size={11} />
-                    {sendingChat ? '处理中' : `发选人 (${settings.chatSendHotkey || 'PageDown'})`}
+                    {sendingChat ? '发送中' : `发选人 (${settings.chatSendHotkey || 'PageDown'})`}
                   </button>
                 </div>
+                {localMsg && (
+                  <div style={{ fontSize: 10.5, color: 'var(--amber)', lineHeight: 1.4 }}>
+                    {localMsg}
+                  </div>
+                )}
                 {horseReport.allies.topHorse && (
                   <div className="row" style={{ justifyContent: 'space-between', fontSize: 11 }}>
                     <span style={{ color: 'var(--emerald)', fontWeight: 700 }}>
@@ -744,16 +758,31 @@ export const OverlayHud: React.FC<Props> = ({
                   <span style={{ fontSize: 11.5, fontWeight: 700, color: 'var(--gold-bright)' }}>
                     本局{normRules.labels.top}/{normRules.labels.bottom}速览
                   </span>
-                  <button
-                    className="btn btn-secondary btn-sm"
-                    style={{ padding: '2px 7px', fontSize: 10.5 }}
-                    disabled={sendingChat}
-                    title="复制单行文案到剪贴板（适合贴到开黑群/语音；LOL 局内原生禁用外部 Ctrl+V，推荐直接看悬浮窗）"
-                    onClick={() => void handleQuickSendHorseChat()}
-                  >
-                    <Send size={11} />
-                    {sendingChat ? '处理中' : '复制给开黑群'}
-                  </button>
+                  <div className="row" style={{ gap: 4 }}>
+                    <button
+                      className={`btn btn-sm ${settings.strictReadOnlyMode ? 'btn-secondary' : 'btn-primary'}`}
+                      style={{ padding: '2px 7px', fontSize: 10.5 }}
+                      disabled={sendingChat || settings.strictReadOnlyMode}
+                      title={
+                        settings.strictReadOnlyMode
+                          ? '已开启纯只读安全模式，请在设置中心关闭后再一键发送'
+                          : '点击自动切回游戏并通过 Unicode 一键发到队内聊天'
+                      }
+                      onClick={() => void handleQuickSendHorseChat('in-game', false)}
+                    >
+                      <Send size={10} />
+                      {sendingChat ? '发送中' : '一键发队内'}
+                    </button>
+                    <button
+                      className="btn btn-secondary btn-sm"
+                      style={{ padding: '2px 6px', fontSize: 10.5 }}
+                      disabled={sendingChat || settings.strictReadOnlyMode}
+                      title="点击自动切回游戏并通过 Unicode 一键发到全体聊天 (/all)"
+                      onClick={() => void handleQuickSendHorseChat('in-game', true)}
+                    >
+                      发全体
+                    </button>
+                  </div>
                 </div>
                 <div style={{ fontSize: 10.5, color: 'var(--text-muted)' }}>
                   {horseReport.advantageLabel}

@@ -340,7 +340,7 @@ export const CalibrationView: React.FC<Props> = ({
                 常规偏好、托盘常驻与安全总开关
               </div>
               <div className="panel-subtitle" style={{ marginTop: 3 }}>
-                所有设置即时自动保存到本地，无需重启客户端；默认零模拟按键、不读游戏内存、不注入 DLL。
+                所有设置即时自动保存到本地，无需重启客户端；零 DLL 注入、不读游戏内存，局内仅在手动点击「一键发到游戏内」按钮时通过 Windows Unicode 模拟输入。
               </div>
             </div>
             <button className="btn btn-subtle btn-sm" onClick={() => void handleResetDefaults()}>
@@ -394,7 +394,7 @@ export const CalibrationView: React.FC<Props> = ({
                   纯只读安全总开关（最高防风控档）
                 </div>
                 <div className="settings-row-desc">
-                  开启后彻底锁定一切 LCU 写操作（禁用选人聊天室直发，改为 100% 剪贴板复制）并强制关闭后台定时 OCR，仅保留只读查询与手动按键识别。
+                  开启后彻底禁用一切自动发言（同时锁定选人 LCU 直发与局内一键发送按钮，仅保留手动复制）并关闭后台定时 OCR。
                 </div>
               </div>
               <button
@@ -410,8 +410,8 @@ export const CalibrationView: React.FC<Props> = ({
                   });
                   onShowToast(
                     next
-                      ? '已开启纯只读安全模式：所有 LCU 写请求与后台自动 OCR 已锁定'
-                      : '已切换为标准只读模式（允许选人聊天室 LCU 限流直发）'
+                      ? '已开启纯只读安全模式：选人直发、局内一键发送与后台自动 OCR 已锁定'
+                      : '已切换为标准模式（允许选人直发与局内按钮一键发送）'
                   );
                 }}
               >
@@ -853,9 +853,9 @@ export const CalibrationView: React.FC<Props> = ({
 
               <div className="settings-row">
                 <div className="settings-row-info">
-                  <div className="settings-row-title">敌我战力播报（零模拟按键）</div>
+                  <div className="settings-row-title">敌我战力一键发送（远离技能区）</div>
                   <div className="settings-row-desc">
-                    默认 PageDown 远离技能区：选人直发 LCU 聊天室；局内复制单行文案（开黑群/选人框可贴，LOL 局内客户端原生禁用外部 Ctrl+V，推荐直接看悬浮窗）
+                    默认 PageDown：选人阶段 LCU 直发聊天室；对局内仅当游戏处于前台时 Unicode 直发队内（也可随时点主界面/悬浮窗「一键发队内」按钮自动切焦发送）
                   </div>
                 </div>
                 <HotkeyRecorder

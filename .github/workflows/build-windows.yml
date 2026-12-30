@@ -42,6 +42,22 @@ jobs:
             throw "WinRT OCR script failed unexpectedly: $raw"
           }
 
+      - name: Smoke test Unicode in-game chat script on Windows PowerShell 5.1
+        shell: pwsh
+        run: |
+          $tmp = Join-Path $env:TEMP "hexpilot_ci_chat"
+          New-Item -ItemType Directory -Force -Path $tmp | Out-Null
+          $linesFile = Join-Path $tmp "lines.txt"
+          $outJson = Join-Path $tmp "chat-out.json"
+          [System.IO.File]::WriteAllText($linesFile, "[我方] 上等马:金克丝 72%`n[敌方] 牛马:亚索 31%", [System.Text.UTF8Encoding]::new($false))
+          powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "electron\scripts\send-game-chat.ps1" -LinesFile $linesFile -OutputJsonPath $outJson -DryRun 1
+          $raw = Get-Content -Raw -Encoding UTF8 $outJson
+          Write-Host "Unicode Chat Smoke Output: $raw"
+          $parsed = $raw | ConvertFrom-Json
+          if (-not $parsed.ok -or $parsed.sentCount -ne 2 -or $parsed.inputSize -ne 40) {
+            throw "send-game-chat.ps1 dry-run failed: $raw"
+          }
+
       - name: Build Windows NSIS & Portable .exe
         run: npm run dist:win
 
