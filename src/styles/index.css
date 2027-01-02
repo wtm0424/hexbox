@@ -2205,3 +2205,61 @@ button {
     grid-template-columns: 1fr;
   }
 }
+
+/* ==========================================================================
+   In-App Auto-Updater Banner, Progress Bar & Sidebar Pill (v1.8.0)
+   ========================================================================== */
+.nav-update-pill {
+  margin-left: auto;
+  font-size: 10px;
+  font-weight: 700;
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: var(--gold-soft);
+  color: var(--gold-bright);
+  border: 1px solid var(--border-gold);
+  line-height: 1.4;
+}
+
+.nav-update-pill.ready {
+  background: var(--emerald-soft);
+  color: var(--emerald);
+  border-color: rgba(31, 122, 83, 0.4);
+}
+
+.update-banner {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-bottom: 14px;
+  padding: 11px 14px;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--border-gold);
+  background: var(--gold-soft);
+}
+
+.update-banner.ready {
+  border-color: rgba(31, 122, 83, 0.42);
+  background: var(--emerald-soft);
+}
+
+.update-progress-track {
+  width: 100%;
+  height: 7px;
+  border-radius: 999px;
+  background: var(--bg-inset);
+  border: 1px solid var(--border-subtle);
+  overflow: hidden;
+}
+
+.update-progress-fill {
+  height: 100%;
+  border-radius: 999px;
+  background: linear-gradient(90deg, var(--gold) 0%, var(--gold-bright) 100%);
+  transition: width 160ms ease-out;
+}
+
+.update-progress-fill.ready {
+  background: linear-gradient(90deg, var(--emerald) 0%, #2aa36f 100%);
+}
+

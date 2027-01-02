@@ -29,6 +29,7 @@ export function createDefaultSettings(): AppSettings {
     strictReadOnlyMode: false,
     minimizeToTray: false,
     launchAtStartup: false,
+    autoCheckAppUpdate: true,
     horseChat: {
       scope: 'both',
       detail: 'summary',

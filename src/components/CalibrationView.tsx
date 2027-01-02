@@ -1,10 +1,13 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
+  ArrowUpCircle,
   Camera,
   CheckCircle2,
   CloudDownload,
   Crosshair,
   Database,
+  Download,
+  ExternalLink,
   FolderOpen,
   Keyboard,
   Lock,
@@ -20,6 +23,7 @@ import {
   Sun,
   Upload,
 } from 'lucide-react';
+import pkg from '../../package.json';
 import type { GameDatabase } from '../data/database';
 import {
   computePresetCalibration,
@@ -37,6 +41,7 @@ import { matchAugmentFromOcrText } from '../engine/ocrMatcher';
 import { createDefaultSettings, createDemoLiveScout } from '../engine/simulator';
 import type {
   AppSettings,
+  AppUpdateState,
   CalibrationSlots3,
   CalibrationSlots4,
   ConnectionStatus,
@@ -55,6 +60,7 @@ interface Props {
   connection: ConnectionStatus;
   db: GameDatabase;
   bridge: HexPilotAPI;
+  appUpdate?: AppUpdateState | null;
   initialSubTab?: SettingsSubTab;
   subTabNonce?: number;
   onShowToast: (msg: string) => void;
@@ -67,6 +73,7 @@ export const CalibrationView: React.FC<Props> = ({
   connection,
   db,
   bridge,
+  appUpdate,
   initialSubTab = 'general',
   subTabNonce = 0,
   onShowToast,
@@ -521,6 +528,32 @@ export const CalibrationView: React.FC<Props> = ({
                 }}
               >
                 {settings.launchAtStartup ? '已开启自启' : '已关闭'}
+              </button>
+            </div>
+
+            {/* Auto-check app updates on startup */}
+            <div className="settings-row">
+              <div className="settings-row-info">
+                <div className="settings-row-title">
+                  <ArrowUpCircle size={14} color="var(--gold-bright)" />
+                  启动时静默检查软件新版本
+                </div>
+                <div className="settings-row-desc">
+                  启动 8 秒后在后台通过国服多镜像检查 GitHub Releases 最新版本；有新版本仅在主界面顶部轻量提醒，绝不打断游戏内悬浮窗。
+                </div>
+              </div>
+              <button
+                type="button"
+                className={`btn btn-sm ${
+                  settings.autoCheckAppUpdate !== false ? 'btn-primary' : 'btn-secondary'
+                }`}
+                onClick={() =>
+                  void bridge.updateSettings({
+                    autoCheckAppUpdate: settings.autoCheckAppUpdate === false,
+                  })
+                }
+              >
+                {settings.autoCheckAppUpdate !== false ? '已开启自动检查' : '仅手动检查'}
               </button>
             </div>
           </div>
@@ -1382,6 +1415,263 @@ export const CalibrationView: React.FC<Props> = ({
               </button>
             </div>
           </div>
+
+          {/* Software Auto-Update Card (Scheme 1: GitHub Releases Multi-Mirror + SHA-256 + One-Click Install) */}
+          {(() => {
+            const curVer = appUpdate?.currentVersion || pkg.version;
+            const status = appUpdate?.status || 'idle';
+            const distLabel =
+              appUpdate?.distribution === 'portable' ? '绿色便携版 (Portable)' : '标准安装版 (NSIS)';
+            const isBusy = status === 'checking' || status === 'downloading' || status === 'verifying';
+            const speedText =
+              appUpdate && appUpdate.speedBytesPerSec > 0
+                ? appUpdate.speedBytesPerSec >= 1024 * 1024
+                  ? `${(appUpdate.speedBytesPerSec / 1024 / 1024).toFixed(1)} MB/s`
+                  : `${Math.round(appUpdate.speedBytesPerSec / 1024)} KB/s`
+                : '';
+            const releasesUrl =
+              appUpdate?.releaseUrl || 'https://github.com/wtm0424/hexbox/releases';
+
+            return (
+              <div className="panel">
+                <div className="panel-header">
+                  <div>
+                    <div className="panel-title">
+                      <ArrowUpCircle size={16} color="var(--gold-bright)" />
+                      软件版本与一键更新（多镜像 + SHA-256 校验）
+                    </div>
+                    <div className="panel-subtitle" style={{ marginTop: 3 }}>
+                      应用内直接检测 GitHub Releases 新版本，自动切换国服加速节点下载并通过 SHA-256 防篡改校验，保留全部本地配置与校准框。
+                    </div>
+                  </div>
+                  <div className="row-wrap" style={{ gap: 6 }}>
+                    <button
+                      type="button"
+                      className="btn btn-secondary btn-sm"
+                      disabled={isBusy}
+                      onClick={async () => {
+                        const res = await bridge.checkAppUpdate?.({ silent: false });
+                        if (res?.message) onShowToast(res.message);
+                      }}
+                    >
+                      <RefreshCw size={13} className={status === 'checking' ? 'spin' : undefined} />
+                      {status === 'checking' ? '正在检查...' : '检查更新'}
+                    </button>
+
+                    {(status === 'available' || (status === 'error' && appUpdate?.assetFileName)) && (
+                      <button
+                        type="button"
+                        className="btn btn-primary btn-sm"
+                        onClick={async () => {
+                          const res = await bridge.downloadAppUpdate?.();
+                          if (res?.message) onShowToast(res.message);
+                        }}
+                      >
+                        <Download size={13} />
+                        一键下载 v{appUpdate?.latestVersion}
+                      </button>
+                    )}
+
+                    {status === 'downloading' && (
+                      <button
+                        type="button"
+                        className="btn btn-secondary btn-sm"
+                        onClick={() => void bridge.cancelAppUpdateDownload?.()}
+                      >
+                        取消下载
+                      </button>
+                    )}
+
+                    {status === 'downloaded' && (
+                      <>
+                        <button
+                          type="button"
+                          className="btn btn-emerald btn-sm"
+                          onClick={async () => {
+                            const res = await bridge.installAppUpdate?.();
+                            if (res && !res.ok && res.error) onShowToast(res.error);
+                          }}
+                        >
+                          <CheckCircle2 size={13} />
+                          {appUpdate?.distribution === 'portable'
+                            ? '运行新版并退出旧版'
+                            : '立即安装并重启'}
+                        </button>
+                        <button
+                          type="button"
+                          className="btn btn-subtle btn-sm"
+                          onClick={async () => {
+                            const res = await bridge.openAppUpdateFolder?.();
+                            if (res && !res.ok && res.error) onShowToast(res.error);
+                          }}
+                        >
+                          <FolderOpen size={13} />
+                          打开目录
+                        </button>
+                      </>
+                    )}
+
+                    <button
+                      type="button"
+                      className="btn btn-subtle btn-sm"
+                      onClick={async () => {
+                        const res = await bridge.openExternalUrl?.(releasesUrl);
+                        if (res && !res.ok && res.error) onShowToast(res.error);
+                      }}
+                    >
+                      <ExternalLink size={13} />
+                      Releases
+                    </button>
+                  </div>
+                </div>
+
+                <div className="grid-3" style={{ marginBottom: 10 }}>
+                  <div className="build-item-row" style={{ justifyContent: 'space-between' }}>
+                    <span style={{ fontSize: 12, color: 'var(--text-muted)' }}>当前版本</span>
+                    <span className="mono" style={{ fontWeight: 700 }}>
+                      v{curVer}
+                    </span>
+                  </div>
+                  <div className="build-item-row" style={{ justifyContent: 'space-between' }}>
+                    <span style={{ fontSize: 12, color: 'var(--text-muted)' }}>运行形态</span>
+                    <span style={{ fontWeight: 600, fontSize: 12 }}>{distLabel}</span>
+                  </div>
+                  <div className="build-item-row" style={{ justifyContent: 'space-between' }}>
+                    <span style={{ fontSize: 12, color: 'var(--text-muted)' }}>最新版本</span>
+                    <span
+                      className="mono"
+                      style={{
+                        fontWeight: 700,
+                        color:
+                          status === 'available' || status === 'downloaded'
+                            ? 'var(--emerald)'
+                            : 'var(--text-primary)',
+                      }}
+                    >
+                      {appUpdate?.latestVersion ? `v${appUpdate.latestVersion}` : '未检查'}
+                    </span>
+                  </div>
+                </div>
+
+                {(status === 'downloading' || status === 'verifying' || status === 'downloaded') &&
+                  appUpdate && (
+                    <div
+                      className="stack"
+                      style={{
+                        gap: 6,
+                        marginBottom: 10,
+                        padding: '10px 12px',
+                        borderRadius: 'var(--radius-sm)',
+                        background:
+                          status === 'downloaded' ? 'var(--emerald-soft)' : 'var(--bg-inset)',
+                        border:
+                          status === 'downloaded'
+                            ? '1px solid rgba(31, 122, 83, 0.35)'
+                            : '1px solid var(--border-subtle)',
+                      }}
+                    >
+                      <div
+                        className="row-wrap mono"
+                        style={{ justifyContent: 'space-between', fontSize: 11.5, gap: 8 }}
+                      >
+                        <span style={{ fontWeight: 700 }}>
+                          {status === 'downloaded'
+                            ? `✓ 已校验通过：${appUpdate.assetFileName}`
+                            : status === 'verifying'
+                              ? '正在进行 SHA-256 完整性校验...'
+                              : `${(appUpdate.downloadedBytes / 1024 / 1024).toFixed(1)} / ${(
+                                  Math.max(1, appUpdate.totalBytes) /
+                                  1024 /
+                                  1024
+                                ).toFixed(1)} MB (${appUpdate.progressPercent}%)`}
+                        </span>
+                        <span style={{ color: 'var(--text-secondary)' }}>
+                          {[speedText, appUpdate.activeMirror].filter(Boolean).join(' · ')}
+                        </span>
+                      </div>
+                      <div className="update-progress-track">
+                        <div
+                          className={`update-progress-fill ${status === 'downloaded' ? 'ready' : ''}`}
+                          style={{
+                            width: `${
+                              status === 'downloaded' || status === 'verifying'
+                                ? 100
+                                : Math.max(2, appUpdate.progressPercent)
+                            }%`,
+                          }}
+                        />
+                      </div>
+                      {status === 'downloaded' && appUpdate.assetSha256 && (
+                        <div className="mono" style={{ fontSize: 11, color: 'var(--emerald)' }}>
+                          SHA-256 校验一致：{appUpdate.assetSha256.slice(0, 16)}…
+                          {appUpdate.assetSha256.slice(-12)}
+                        </div>
+                      )}
+                    </div>
+                  )}
+
+                {appUpdate?.message &&
+                  status !== 'downloading' &&
+                  status !== 'verifying' &&
+                  status !== 'downloaded' && (
+                    <div
+                      className="build-item-row"
+                      style={{
+                        marginBottom: 10,
+                        fontSize: 12,
+                        borderColor:
+                          status === 'error'
+                            ? 'rgba(194, 65, 54, 0.35)'
+                            : status === 'available'
+                              ? 'var(--border-gold)'
+                              : 'rgba(31, 122, 83, 0.35)',
+                        background:
+                          status === 'error'
+                            ? 'var(--coral-soft)'
+                            : status === 'available'
+                              ? 'var(--gold-soft)'
+                              : 'var(--emerald-soft)',
+                      }}
+                    >
+                      {appUpdate.message}
+                      {appUpdate.error && status === 'error' ? `（${appUpdate.error}）` : ''}
+                    </div>
+                  )}
+
+                {appUpdate?.notes && appUpdate.notes.length > 0 && (
+                  <div
+                    style={{
+                      marginBottom: 10,
+                      padding: '9px 12px',
+                      borderRadius: 'var(--radius-sm)',
+                      background: 'var(--bg-inset)',
+                      border: '1px solid var(--border-subtle)',
+                      fontSize: 12,
+                      color: 'var(--text-secondary)',
+                      lineHeight: 1.6,
+                    }}
+                  >
+                    <div
+                      style={{
+                        fontWeight: 700,
+                        color: 'var(--text-primary)',
+                        marginBottom: 4,
+                      }}
+                    >
+                      v{appUpdate.latestVersion} 更新日志
+                    </div>
+                    {appUpdate.notes.map((line, i) => (
+                      <div key={i}>• {line}</div>
+                    ))}
+                  </div>
+                )}
+
+                <div style={{ fontSize: 11.5, color: 'var(--text-muted)', lineHeight: 1.6 }}>
+                  • 加速节点自动故障切换：GHFast → GH-Proxy → GHProxy.net → GitHub Releases 直连；下载前检验 PE 可执行头，下载后与启动安装前双重核对 SHA-256 哈希，任一异常自动丢弃并切下一节点。
+                </div>
+              </div>
+            );
+          })()}
 
           <div className="panel">
             <div className="panel-header">

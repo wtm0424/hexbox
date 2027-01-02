@@ -404,6 +404,7 @@ export interface AppSettings {
   strictReadOnlyMode: boolean;
   minimizeToTray: boolean;
   launchAtStartup: boolean;
+  autoCheckAppUpdate?: boolean;
   horseChat: HorseChatPreferences;
   horseRules: HorseTierRuleConfig;
   customGameDir?: string;
@@ -573,12 +574,62 @@ export interface GlobalStatsSyncResponse {
   error?: string;
 }
 
+export type AppUpdateStatus =
+  | 'idle'
+  | 'checking'
+  | 'up-to-date'
+  | 'available'
+  | 'downloading'
+  | 'verifying'
+  | 'downloaded'
+  | 'error';
+
+export interface AppUpdateAsset {
+  fileName: string;
+  size: number;
+  sha256: string;
+  url: string;
+}
+
+export interface AppUpdateManifest {
+  version: string;
+  tag: string;
+  publishedAt: string;
+  releaseUrl: string;
+  notes: string[];
+  installer?: AppUpdateAsset;
+  portable?: AppUpdateAsset;
+}
+
+export interface AppUpdateState {
+  status: AppUpdateStatus;
+  currentVersion: string;
+  distribution: 'installer' | 'portable';
+  latestVersion?: string;
+  publishedAt?: string;
+  releaseUrl?: string;
+  notes: string[];
+  assetFileName?: string;
+  assetSize?: number;
+  assetSha256?: string;
+  downloadedBytes: number;
+  totalBytes: number;
+  progressPercent: number;
+  speedBytesPerSec: number;
+  activeMirror?: string;
+  downloadedFilePath?: string;
+  lastCheckedAt?: string;
+  message?: string;
+  error?: string;
+}
+
 export interface HexPilotAPI {
   isElectron: boolean;
   getState: () => Promise<HexPilotStateSnapshot>;
   onStateUpdate: (cb: (state: HexPilotStateSnapshot) => void) => () => void;
   onToast?: (cb: (message: string) => void) => () => void;
   onGlobalStatsUpdated?: (cb: (dataset: RawGlobalStatsDataset | null) => void) => () => void;
+  onAppUpdateState?: (cb: (update: AppUpdateState) => void) => () => void;
   updateSettings: (partial: Partial<AppSettings>) => Promise<AppSettings>;
   pickGameDirectory: () => Promise<string | null>;
   retryLcuConnect: () => Promise<void>;
@@ -619,6 +670,13 @@ export interface HexPilotAPI {
   syncOfficialData: () => Promise<{ ok: boolean; meta?: GameDataMeta; error?: string }>;
   getGlobalStatsOverride?: () => Promise<RawGlobalStatsDataset | null>;
   syncGlobalStats?: () => Promise<GlobalStatsSyncResponse>;
+  getAppUpdateState?: () => Promise<AppUpdateState>;
+  checkAppUpdate?: (opts?: { silent?: boolean }) => Promise<AppUpdateState>;
+  downloadAppUpdate?: () => Promise<AppUpdateState>;
+  cancelAppUpdateDownload?: () => Promise<AppUpdateState>;
+  installAppUpdate?: () => Promise<{ ok: boolean; error?: string }>;
+  openAppUpdateFolder?: () => Promise<{ ok: boolean; error?: string }>;
+  openExternalUrl?: (url: string) => Promise<{ ok: boolean; error?: string }>;
 }
 
 declare global {

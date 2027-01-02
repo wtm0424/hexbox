@@ -7,6 +7,7 @@ import {
   Menu,
   nativeImage,
   screen,
+  shell,
   Tray,
 } from 'electron';
 import fs from 'node:fs';
@@ -30,6 +31,7 @@ import {
 } from '../src/engine/simulator';
 import type {
   AppSettings,
+  AppUpdateState,
   ChampSelectState,
   ChatSendRequest,
   GamePhase,
@@ -47,6 +49,11 @@ import {
   normalizeHorseRules,
   selectFreshHorseInputs,
 } from '../src/engine/horseEngine';
+import {
+  AppUpdateService,
+  computeFileSha256,
+  isAllowedExternalReleaseUrl,
+} from './services/appUpdateService';
 import { ChatSendService } from './services/chatSendService';
 import {
   fetchLatestGlobalStatsFromMirrors,
@@ -73,6 +80,8 @@ const storage = new StorageService();
 let activeGlobalStatsOverride: RawGlobalStatsDataset | null = null;
 let activeDatabase: GameDatabase = defaultDatabase;
 const ocrService = new OcrService(defaultDatabase);
+let appUpdateService: AppUpdateService | null = null;
+let startupUpdateTimer: NodeJS.Timeout | null = null;
 
 let settings: AppSettings = createDefaultSettings();
 let history: PostMatchRecord[] = createSeedHistory(defaultDatabase);
@@ -145,6 +154,33 @@ function broadcastGlobalStats(dataset: RawGlobalStatsDataset | null): void {
       win.webContents.send('hexpilot:global-stats-updated', dataset);
     }
   }
+}
+
+function broadcastAppUpdate(update: AppUpdateState): void {
+  for (const win of [mainWindow, overlayWindow]) {
+    if (win && !win.isDestroyed()) {
+      win.webContents.send('hexpilot:app-update-state', update);
+    }
+  }
+}
+
+function getAppUpdateService(): AppUpdateService {
+  if (!appUpdateService) {
+    let fallbackDownloadsDir: string | undefined;
+    try {
+      fallbackDownloadsDir = app.getPath('downloads');
+    } catch {
+      fallbackDownloadsDir = undefined;
+    }
+    appUpdateService = new AppUpdateService({
+      currentVersion: app.getVersion(),
+      fallbackDownloadsDir,
+      onStateChange: (next) => {
+        broadcastAppUpdate(next);
+      },
+    });
+  }
+  return appUpdateService;
 }
 
 function broadcastToast(message: string): void {
@@ -240,6 +276,17 @@ function refreshTrayMenu(): void {
           }
           void storage.saveSettings(settings);
           broadcastState();
+        },
+      },
+      {
+        label: '检查软件更新',
+        click: () => {
+          showOrFocusMainWindow();
+          void getAppUpdateService()
+            .checkForUpdates({ silent: false })
+            .then((res) => {
+              if (res.message) broadcastToast(res.message);
+            });
         },
       },
       {
@@ -981,6 +1028,69 @@ function setupIpc(): void {
       globalStatsSyncInFlight = false;
     }
   });
+
+  ipcMain.handle('hexpilot:get-app-update-state', () => getAppUpdateService().getState());
+
+  ipcMain.handle(
+    'hexpilot:check-app-update',
+    async (_evt, opts?: { silent?: boolean }) => getAppUpdateService().checkForUpdates(opts)
+  );
+
+  ipcMain.handle('hexpilot:download-app-update', async () => getAppUpdateService().downloadUpdate());
+
+  ipcMain.handle('hexpilot:cancel-app-update', () => getAppUpdateService().cancelDownload());
+
+  ipcMain.handle('hexpilot:install-app-update', async () => {
+    const updater = getAppUpdateService();
+    const cur = updater.getState();
+    const filePath = cur.downloadedFilePath;
+    if (cur.status !== 'downloaded' || !filePath || !cur.assetSha256) {
+      return { ok: false, error: '尚未下载完成已校验的新版本安装包' };
+    }
+    if (!fs.existsSync(filePath)) {
+      return { ok: false, error: '已下载的安装文件不存在，请重新点击下载' };
+    }
+    try {
+      // Defense-in-depth: re-verify SHA-256 right before launching the executable
+      const actualHash = await computeFileSha256(filePath);
+      if (actualHash !== cur.assetSha256) {
+        return { ok: false, error: '安装前 SHA-256 复验未通过，已拒绝启动，请重新下载' };
+      }
+      const openErr = await shell.openPath(filePath);
+      if (openErr) {
+        return { ok: false, error: `无法启动安装包：${openErr}` };
+      }
+      isQuitting = true;
+      broadcastToast(
+        cur.distribution === 'portable'
+          ? '已启动新版便携端，正在自动退出旧版...'
+          : '已启动新版安装向导，正在自动退出旧版以完成覆盖安装...'
+      );
+      setTimeout(() => {
+        app.quit();
+      }, 650);
+      return { ok: true };
+    } catch (err) {
+      return { ok: false, error: err instanceof Error ? err.message : String(err) };
+    }
+  });
+
+  ipcMain.handle('hexpilot:open-app-update-folder', async () => {
+    const cur = getAppUpdateService().getState();
+    if (!cur.downloadedFilePath || !fs.existsSync(cur.downloadedFilePath)) {
+      return { ok: false, error: '本地暂无已下载的更新文件' };
+    }
+    shell.showItemInFolder(cur.downloadedFilePath);
+    return { ok: true };
+  });
+
+  ipcMain.handle('hexpilot:open-external-url', async (_evt, url: string) => {
+    if (!isAllowedExternalReleaseUrl(url)) {
+      return { ok: false, error: '仅允许打开官方 GitHub 仓库与 Releases 页面' };
+    }
+    await shell.openExternal(url);
+    return { ok: true };
+  });
 }
 
 const lcuService = new LcuService(defaultDatabase.meta.patch, {
@@ -1138,6 +1248,7 @@ if (!gotLock) {
 
     applyLoginItemSettings(Boolean(settings.launchAtStartup));
 
+    getAppUpdateService();
     setupIpc();
     createTray();
     createMainWindow();
@@ -1147,6 +1258,14 @@ if (!gotLock) {
 
     lcuService.start();
     liveClientService.start();
+
+    // Non-blocking silent update check 8 seconds after startup (never delays launch)
+    if (settings.autoCheckAppUpdate !== false) {
+      startupUpdateTimer = setTimeout(() => {
+        startupUpdateTimer = null;
+        void getAppUpdateService().checkForUpdates({ silent: true });
+      }, 8_000);
+    }
   });
 }
 
@@ -1159,6 +1278,11 @@ app.on('will-quit', () => {
   lcuService.stop();
   liveClientService.stop();
   if (autoScanTimer) clearInterval(autoScanTimer);
+  if (startupUpdateTimer) {
+    clearTimeout(startupUpdateTimer);
+    startupUpdateTimer = null;
+  }
+  appUpdateService?.cancelDownload();
   if (tray) {
     tray.destroy();
     tray = null;

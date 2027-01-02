@@ -1,6 +1,7 @@
 import { contextBridge, ipcRenderer } from 'electron';
 import type {
   AppSettings,
+  AppUpdateState,
   GamePhase,
   HexPilotAPI,
   HexPilotStateSnapshot,
@@ -29,6 +30,11 @@ const api: HexPilotAPI = {
     ) => cb(dataset);
     ipcRenderer.on('hexpilot:global-stats-updated', listener);
     return () => ipcRenderer.removeListener('hexpilot:global-stats-updated', listener);
+  },
+  onAppUpdateState: (cb: (update: AppUpdateState) => void) => {
+    const listener = (_event: Electron.IpcRendererEvent, update: AppUpdateState) => cb(update);
+    ipcRenderer.on('hexpilot:app-update-state', listener);
+    return () => ipcRenderer.removeListener('hexpilot:app-update-state', listener);
   },
   updateSettings: (partial: Partial<AppSettings>) =>
     ipcRenderer.invoke('hexpilot:update-settings', partial),
@@ -62,6 +68,14 @@ const api: HexPilotAPI = {
   syncOfficialData: () => ipcRenderer.invoke('hexpilot:sync-official-data'),
   getGlobalStatsOverride: () => ipcRenderer.invoke('hexpilot:get-global-stats-override'),
   syncGlobalStats: () => ipcRenderer.invoke('hexpilot:sync-global-stats'),
+  getAppUpdateState: () => ipcRenderer.invoke('hexpilot:get-app-update-state'),
+  checkAppUpdate: (opts?: { silent?: boolean }) =>
+    ipcRenderer.invoke('hexpilot:check-app-update', opts),
+  downloadAppUpdate: () => ipcRenderer.invoke('hexpilot:download-app-update'),
+  cancelAppUpdateDownload: () => ipcRenderer.invoke('hexpilot:cancel-app-update'),
+  installAppUpdate: () => ipcRenderer.invoke('hexpilot:install-app-update'),
+  openAppUpdateFolder: () => ipcRenderer.invoke('hexpilot:open-app-update-folder'),
+  openExternalUrl: (url: string) => ipcRenderer.invoke('hexpilot:open-external-url', url),
 };
 
 contextBridge.exposeInMainWorld('hexpilot', api);

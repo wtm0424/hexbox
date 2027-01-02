@@ -1449,5 +1449,142 @@ describe('Full-Repo CR Regression Suite (v1.7.1)', () => {
   });
 });
 
+describe('In-App Auto-Updater & Release Manifest Pipeline (v1.8.0)', () => {
+  it('compares semver versions and enforces strict manifest, URL, filename & SHA-256 security guards', async () => {
+    const {
+      BINARY_DOWNLOAD_MIRRORS,
+      buildMirrorDownloadUrls,
+      compareSemver,
+      isAllowedExternalReleaseUrl,
+      validateUpdateManifest,
+    } = await import('../electron/services/appUpdateService');
+
+    expect(compareSemver('1.10.0', '1.8.0')).toBe(1);
+    expect(compareSemver('v1.8.0', '1.8.0')).toBe(0);
+    expect(compareSemver('1.8.0', '1.8.0-beta.1')).toBe(1);
+    expect(compareSemver('1.7.1', '1.8.0')).toBe(-1);
+
+    expect(isAllowedExternalReleaseUrl('https://github.com/wtm0424/hexbox/releases/tag/v1.8.0')).toBe(true);
+    expect(isAllowedExternalReleaseUrl('https://evil.example.com/HexPilot.exe')).toBe(false);
+    expect(isAllowedExternalReleaseUrl('javascript:alert(1)')).toBe(false);
+
+    const validHash = 'a'.repeat(64);
+    const validManifest = {
+      version: '1.8.0',
+      tag: 'v1.8.0',
+      publishedAt: '2027-01-02T00:00:00Z',
+      releaseUrl: 'https://github.com/wtm0424/hexbox/releases/tag/v1.8.0',
+      notes: ['新增应用内一键更新'],
+      installer: {
+        fileName: 'HexPilot-1.8.0-win-x64-Setup.exe',
+        size: 85_000_000,
+        sha256: validHash,
+        url: 'https://github.com/wtm0424/hexbox/releases/download/v1.8.0/HexPilot-1.8.0-win-x64-Setup.exe',
+      },
+    };
+    const parsed = validateUpdateManifest(validManifest);
+    expect(parsed?.version).toBe('1.8.0');
+    expect(parsed?.installer?.sha256).toBe(validHash);
+
+    // Reject hijacked external download URL
+    expect(
+      validateUpdateManifest({
+        ...validManifest,
+        installer: {
+          ...validManifest.installer,
+          url: 'https://evil.example.com/HexPilot-1.8.0-win-x64-Setup.exe',
+        },
+      })
+    ).toBeNull();
+
+    // Reject path-traversal filename
+    expect(
+      validateUpdateManifest({
+        ...validManifest,
+        installer: {
+          ...validManifest.installer,
+          fileName: '..\\..\\evil.exe',
+        },
+      })
+    ).toBeNull();
+
+    // Reject invalid SHA-256
+    expect(
+      validateUpdateManifest({
+        ...validManifest,
+        installer: {
+          ...validManifest.installer,
+          sha256: 'not-a-valid-sha256',
+        },
+      })
+    ).toBeNull();
+
+    // China mirrors come before direct GitHub fallback
+    const mirrorUrls = buildMirrorDownloadUrls(validManifest.installer.url);
+    expect(mirrorUrls.length).toBe(BINARY_DOWNLOAD_MIRRORS.length);
+    expect(mirrorUrls[0].url).toContain('ghfast.top');
+    expect(mirrorUrls[mirrorUrls.length - 1].url).toBe(validManifest.installer.url);
+  });
+
+  it('generates valid latest.json & release-notes.md with matching SHA-256 hashes', async () => {
+    const fs = await import('node:fs');
+    const os = await import('node:os');
+    const path = await import('node:path');
+    const manifestScriptPath = '../scripts/generate-release-manifest.mjs';
+    const { generateReleaseManifest } = (await import(manifestScriptPath)) as {
+      generateReleaseManifest: (opts?: { rootDir?: string; releaseDir?: string }) => {
+        manifest: { version: string; tag: string; notes: string[] };
+        latestJsonPath: string;
+        notesMdPath: string;
+      };
+    };
+    const { computeFileSha256, validateUpdateManifest } = await import(
+      '../electron/services/appUpdateService'
+    );
+
+    const tmpReleaseDir = fs.mkdtempSync(path.join(os.tmpdir(), 'hexpilot-manifest-test-'));
+    try {
+      const pkg = JSON.parse(
+        fs.readFileSync(path.resolve(process.cwd(), 'package.json'), 'utf8')
+      );
+      const ver = pkg.version;
+      const setupPath = path.join(tmpReleaseDir, `HexPilot-${ver}-win-x64-Setup.exe`);
+      const portablePath = path.join(tmpReleaseDir, `HexPilot-${ver}-win-x64-Portable.exe`);
+
+      // Write minimal >1MB PE-headed dummy binaries
+      const bufSetup = Buffer.alloc(1_050_000, 0x41);
+      bufSetup[0] = 0x4d; // 'M'
+      bufSetup[1] = 0x5a; // 'Z'
+      fs.writeFileSync(setupPath, bufSetup);
+
+      const bufPortable = Buffer.alloc(1_060_000, 0x42);
+      bufPortable[0] = 0x4d;
+      bufPortable[1] = 0x5a;
+      fs.writeFileSync(portablePath, bufPortable);
+
+      const { manifest, latestJsonPath, notesMdPath } = generateReleaseManifest({
+        rootDir: process.cwd(),
+        releaseDir: tmpReleaseDir,
+      });
+
+      const validated = validateUpdateManifest(
+        JSON.parse(fs.readFileSync(latestJsonPath, 'utf8'))
+      );
+      expect(validated).not.toBeNull();
+      expect(validated?.version).toBe(ver);
+      expect(validated?.installer?.sha256).toBe(await computeFileSha256(setupPath));
+      expect(validated?.portable?.sha256).toBe(await computeFileSha256(portablePath));
+      expect(manifest.notes.length).toBeGreaterThan(0);
+
+      const notesMd = fs.readFileSync(notesMdPath, 'utf8');
+      expect(notesMd).toContain(`HexPilot v${ver}`);
+      expect(notesMd).toContain(validated!.installer!.sha256);
+    } finally {
+      fs.rmSync(tmpReleaseDir, { recursive: true, force: true });
+    }
+  });
+});
+
+
 
 

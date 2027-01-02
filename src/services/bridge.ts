@@ -1,3 +1,4 @@
+import pkg from '../../package.json';
 import { defaultDatabase } from '../data/database';
 import { ensureCalibrationSlots4 } from '../engine/calibration';
 import { formatClipboardBroadcast, normalizeHorseRules } from '../engine/horseEngine';
@@ -11,6 +12,7 @@ import {
 } from '../engine/simulator';
 import type {
   AppSettings,
+  AppUpdateState,
   GamePhase,
   HexPilotAPI,
   HexPilotStateSnapshot,
@@ -30,7 +32,24 @@ const HISTORY_KEY = 'hexpilot_web_history_v1';
 function createWebFallbackBridge(): HexPilotAPI {
   const listeners = new Set<(state: HexPilotStateSnapshot) => void>();
   const statsListeners = new Set<(dataset: RawGlobalStatsDataset | null) => void>();
+  const updateListeners = new Set<(update: AppUpdateState) => void>();
   let cachedGlobalOverride: RawGlobalStatsDataset | null = null;
+  let webUpdateState: AppUpdateState = {
+    status: 'idle',
+    currentVersion: pkg.version,
+    distribution: 'installer',
+    releaseUrl: 'https://github.com/wtm0424/hexbox/releases',
+    notes: [],
+    downloadedBytes: 0,
+    totalBytes: 0,
+    progressPercent: 0,
+    speedBytesPerSec: 0,
+  };
+  const emitUpdate = (next: AppUpdateState) => {
+    webUpdateState = next;
+    for (const cb of updateListeners) cb({ ...webUpdateState });
+    return { ...webUpdateState };
+  };
 
   let settings: AppSettings = createDefaultSettings();
   try {
@@ -118,6 +137,10 @@ function createWebFallbackBridge(): HexPilotAPI {
     onGlobalStatsUpdated(cb) {
       statsListeners.add(cb);
       return () => statsListeners.delete(cb);
+    },
+    onAppUpdateState(cb) {
+      updateListeners.add(cb);
+      return () => updateListeners.delete(cb);
     },
     async updateSettings(partial) {
       const nextCal = partial.calibration ?? settings.calibration;
@@ -334,6 +357,39 @@ function createWebFallbackBridge(): HexPilotAPI {
         isNewer: false,
         message: `网页预览模式已校验当前快照（Patch ${meta?.patch || defaultDatabase.meta.patch} · ${matchesWan} 万场）；打包为 Windows 客户端后将直连 CDN 镜像拉取 czgreat/aramhex-data 最新国服胜率`,
       };
+    },
+    async getAppUpdateState() {
+      return { ...webUpdateState };
+    },
+    async checkAppUpdate() {
+      return emitUpdate({
+        ...webUpdateState,
+        status: 'up-to-date',
+        latestVersion: pkg.version,
+        activeMirror: '网页预览模式',
+        lastCheckedAt: new Date().toISOString(),
+        message: `当前为最新版本 v${pkg.version}（Windows 桌面端将通过多镜像自动检测 GitHub Releases）`,
+        error: undefined,
+      });
+    },
+    async downloadAppUpdate() {
+      return { ...webUpdateState };
+    },
+    async cancelAppUpdateDownload() {
+      return { ...webUpdateState };
+    },
+    async installAppUpdate() {
+      return { ok: false, error: '仅 Windows 桌面端支持应用内安装更新' };
+    },
+    async openAppUpdateFolder() {
+      return { ok: false, error: '仅 Windows 桌面端支持打开本地目录' };
+    },
+    async openExternalUrl(url: string) {
+      if (typeof window !== 'undefined' && url.startsWith('https://github.com/wtm0424/hexbox')) {
+        window.open(url, '_blank', 'noopener,noreferrer');
+        return { ok: true };
+      }
+      return { ok: false, error: '链接不在白名单内' };
     },
   };
 }
