@@ -374,7 +374,16 @@ export function selectFreshHorseInputs(params: {
     };
   }
 
-  // InProgress / other phases: use full 10-player live scout when available
+  // Non-match phases (Lobby / EndOfGame / Idle / Disconnected): never leak previous-match scout data
+  if (phase !== 'InProgress') {
+    return {
+      allies: [],
+      enemies: [],
+      isStaleScout: Boolean(liveScout?.ok && (liveScout.allies.length > 0 || liveScout.enemies.length > 0)),
+    };
+  }
+
+  // InProgress: use full 10-player live scout when available
   const scoutAllies = liveScout?.ok && liveScout.allies.length > 0 ? liveScout.allies : null;
   const scoutEnemies = liveScout?.ok && liveScout.enemies.length > 0 ? liveScout.enemies : [];
   return {

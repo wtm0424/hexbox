@@ -5,8 +5,10 @@ import type { LiveMatchState } from '../../src/types/game';
 interface RiotLivePlayer {
   championName: string;
   rawChampionName?: string;
-  summonerName: string;
+  summonerName?: string;
+  riotId?: string;
   riotIdGameName?: string;
+  riotIdTagLine?: string;
   team: 'ORDER' | 'CHAOS';
   level: number;
   items: Array<{ itemID: number }>;
@@ -19,8 +21,10 @@ interface RiotLivePlayer {
 
 interface RiotAllGameData {
   activePlayer: {
-    summonerName: string;
+    summonerName?: string;
+    riotId?: string;
     riotIdGameName?: string;
+    riotIdTagLine?: string;
     level: number;
     currentGold: number;
   };
@@ -31,23 +35,84 @@ interface RiotAllGameData {
   };
 }
 
-function resolveChampionKey(
-  player: RiotLivePlayer,
+function normStr(val?: string): string {
+  return String(val || '').trim().toLowerCase();
+}
+
+export function resolveLiveChampionKey(
+  player: Pick<RiotLivePlayer, 'championName' | 'rawChampionName'>,
   db: GameDatabase
 ): number {
   if (player.rawChampionName) {
-    // Format: game_character_displayname_Jinx
-    const rawId = player.rawChampionName.replace(/^game_character_displayname_/i, '');
+    // Format: game_character_displayname_Jinx or game_character_displayname_FiddleSticks
+    const rawId = player.rawChampionName.replace(/^game_character_displayname_/i, '').trim();
     const byId = db.championById.get(rawId);
     if (byId) return byId.key;
+    const rawLower = rawId.toLowerCase();
+    const byIdCi = db.champions.find((c) => c.id.toLowerCase() === rawLower);
+    if (byIdCi) return byIdCi.key;
   }
+  const nameRaw = String(player.championName || '').trim();
+  if (!nameRaw) return 0;
+  const nameLower = nameRaw.toLowerCase();
   const byExact = db.champions.find(
     (c) =>
-      c.name === player.championName ||
-      c.epithet === player.championName ||
-      c.id.toLowerCase() === player.championName.toLowerCase()
+      c.name === nameRaw ||
+      c.epithet === nameRaw ||
+      c.id.toLowerCase() === nameLower
   );
   return byExact?.key ?? 0;
+}
+
+export function findActiveLivePlayer(
+  activePlayer: RiotAllGameData['activePlayer'] | undefined,
+  allPlayers: RiotLivePlayer[]
+): RiotLivePlayer | undefined {
+  if (!Array.isArray(allPlayers) || allPlayers.length === 0) return undefined;
+  if (!activePlayer) return allPlayers[0];
+
+  const activeFullRiotId = normStr(
+    activePlayer.riotId ||
+      (activePlayer.riotIdGameName && activePlayer.riotIdTagLine
+        ? `${activePlayer.riotIdGameName}#${activePlayer.riotIdTagLine}`
+        : '')
+  );
+  const activeSummoner = normStr(activePlayer.summonerName);
+  const activeGameName = normStr(activePlayer.riotIdGameName);
+
+  const playerFullRiotId = (p: RiotLivePlayer) =>
+    normStr(
+      p.riotId ||
+        (p.riotIdGameName && p.riotIdTagLine ? `${p.riotIdGameName}#${p.riotIdTagLine}` : '')
+    );
+
+  // 1. Exact full Riot ID (gameName#tagLine) — immune to duplicate names and empty summonerName
+  if (activeFullRiotId) {
+    const m = allPlayers.find(
+      (p) =>
+        playerFullRiotId(p) === activeFullRiotId ||
+        (normStr(p.summonerName) !== '' && normStr(p.summonerName) === activeFullRiotId)
+    );
+    if (m) return m;
+  }
+
+  // 2. Non-empty summonerName exact match
+  if (activeSummoner) {
+    const m = allPlayers.find(
+      (p) =>
+        normStr(p.summonerName) === activeSummoner ||
+        playerFullRiotId(p) === activeSummoner
+    );
+    if (m) return m;
+  }
+
+  // 3. Non-empty riotIdGameName fallback
+  if (activeGameName) {
+    const m = allPlayers.find((p) => normStr(p.riotIdGameName) === activeGameName);
+    if (m) return m;
+  }
+
+  return allPlayers[0];
 }
 
 export class LiveClientService {
@@ -118,24 +183,17 @@ export class LiveClientService {
   private async poll(): Promise<void> {
     try {
       const data = await this.fetchAllGameData();
-      const activeName = data.activePlayer.riotIdGameName || data.activePlayer.summonerName;
-      const me =
-        data.allPlayers.find(
-          (p) =>
-            p.summonerName === data.activePlayer.summonerName ||
-            (p.riotIdGameName && p.riotIdGameName === activeName)
-        ) || data.allPlayers[0];
-
+      const me = findActiveLivePlayer(data.activePlayer, data.allPlayers || []);
       if (!me) return;
 
-      const myChampionId = resolveChampionKey(me, this.db);
+      const myChampionId = resolveLiveChampionKey(me, this.db);
       const allyChampionIds = data.allPlayers
         .filter((p) => p.team === me.team)
-        .map((p) => resolveChampionKey(p, this.db))
+        .map((p) => resolveLiveChampionKey(p, this.db))
         .filter((id) => id > 0);
       const enemyChampionIds = data.allPlayers
         .filter((p) => p.team !== me.team)
-        .map((p) => resolveChampionKey(p, this.db))
+        .map((p) => resolveLiveChampionKey(p, this.db))
         .filter((id) => id > 0);
 
       this.connected = true;

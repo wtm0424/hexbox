@@ -321,6 +321,7 @@ export class LcuService {
   private patch: string;
   private callbacks: LcuCallbacks;
   private teammateCache = new Map<string, { at: number; profile: TeammateProfile }>();
+  private teammateFetchInFlight = new Map<string, Promise<TeammateProfile>>();
   private champSelectGen = 0;
   private lastPhase: GamePhase = 'Disconnected';
   private lastChampSelectChatId: string | null = null;
@@ -371,6 +372,7 @@ export class LcuService {
     this.lastChampSelectChatId = null;
     this.lastPhase = 'Disconnected';
     this.teammateCache.clear();
+    this.teammateFetchInFlight.clear();
     if (this.ws) {
       try {
         this.ws.close();
@@ -671,6 +673,7 @@ export class LcuService {
         phase === 'Idle'
       ) {
         this.teammateCache.clear();
+        this.teammateFetchInFlight.clear();
       }
     }
 
@@ -705,6 +708,28 @@ export class LcuService {
       return undefined;
     }
     return entry.profile;
+  }
+
+  private getOrFetchTeammateStats(puuid: string, championId: number): Promise<TeammateProfile> {
+    if (!puuid) {
+      return this.fetchTeammateRecentStats(puuid, championId);
+    }
+    const existing = this.teammateFetchInFlight.get(puuid);
+    if (existing) {
+      return existing.then((profile) => ({ ...profile, championId }));
+    }
+    const promise = this.fetchTeammateRecentStats(puuid, championId)
+      .then((profile) => {
+        this.teammateCache.set(puuid, { at: Date.now(), profile });
+        return profile;
+      })
+      .finally(() => {
+        if (this.teammateFetchInFlight.get(puuid) === promise) {
+          this.teammateFetchInFlight.delete(puuid);
+        }
+      });
+    this.teammateFetchInFlight.set(puuid, promise);
+    return promise.then((profile) => ({ ...profile, championId }));
   }
 
   private async handleChampSelectPayload(data: Record<string, unknown>): Promise<void> {
@@ -761,7 +786,7 @@ export class LcuService {
       timerSeconds,
     });
 
-    // 2. Enrich uncached teammates asynchronously in the background
+    // 2. Enrich uncached teammates asynchronously in the background (deduplicating in-flight PUUID requests)
     const hasUncached = myTeam.some((m) => {
       const p = String(m.puuid || '');
       return Boolean(p && !this.getFreshCachedTeammate(p));
@@ -774,9 +799,7 @@ export class LcuService {
         const championId = Number(member.championId || member.championPickIntent || 0);
         const cached = this.getFreshCachedTeammate(puuid);
         if (cached) return { ...cached, championId };
-        const profile = await this.fetchTeammateRecentStats(puuid, championId);
-        if (puuid) this.teammateCache.set(puuid, { at: Date.now(), profile });
-        return profile;
+        return this.getOrFetchTeammateStats(puuid, championId);
       })
     );
 
@@ -827,9 +850,22 @@ export class LcuService {
         ? `${summoner.gameName}${summoner.tagLine ? '#' + summoner.tagLine : ''}`
         : summoner?.displayName || fallback.summonerName;
 
-      const games = matchHistory?.games?.games || [];
-      if (games.length === 0) {
+      const allGames = matchHistory?.games?.games || [];
+      if (allGames.length === 0) {
         return { ...fallback, summonerName, badge: '战绩隐藏', note: '队友开启隐私或暂无近期记录' };
+      }
+
+      const games = allGames.filter((g) => {
+        const durationSec = Number(g.gameDuration || 0);
+        const participants = Array.isArray(g.participants)
+          ? (g.participants as Array<Record<string, unknown>>)
+          : [];
+        const stats = (participants[0]?.stats || {}) as Record<string, unknown>;
+        const earlySurrender = Boolean(stats.gameEndedInEarlySurrender);
+        return !earlySurrender && (durationSec === 0 || durationSec >= 240);
+      });
+      if (games.length === 0) {
+        return { ...fallback, summonerName, badge: '待观察', note: '近期仅重开对局，暂无有效战绩' };
       }
 
       let wins = 0;

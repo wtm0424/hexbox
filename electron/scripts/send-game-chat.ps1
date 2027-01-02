@@ -124,6 +124,9 @@ public static class HexPilotUnicodeChat
     private static extern bool AttachThreadInput(uint idAttach, uint idAttachTo, bool fAttach);
 
     [DllImport("user32.dll")]
+    private static extern void SwitchToThisWindow(IntPtr hWnd, bool fAltTab);
+
+    [DllImport("user32.dll")]
     private static extern short GetAsyncKeyState(int vKey);
 
     public static int GetInputStructSize()
@@ -182,6 +185,10 @@ public static class HexPilotUnicodeChat
             }
             BringWindowToTop(hwnd);
             SetForegroundWindow(hwnd);
+            if (GetForegroundWindow() != hwnd)
+            {
+                SwitchToThisWindow(hwnd, true);
+            }
         }
         finally
         {

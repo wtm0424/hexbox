@@ -41,12 +41,17 @@ import type {
   RawGlobalStatsDataset,
 } from '../src/types/game';
 import {
+  buildChampSelectRosterKey,
   buildHorseChatLines,
   evaluateHorseMatchup,
   normalizeHorseRules,
+  selectFreshHorseInputs,
 } from '../src/engine/horseEngine';
 import { ChatSendService } from './services/chatSendService';
-import { fetchLatestGlobalStatsFromMirrors } from './services/globalStatsSyncService';
+import {
+  fetchLatestGlobalStatsFromMirrors,
+  isGlobalStatsOverrideCompatibleAndNewer,
+} from './services/globalStatsSyncService';
 import { LcuService } from './services/lcuService';
 import { LiveClientService } from './services/liveClientService';
 import { OcrService } from './services/ocrService';
@@ -78,6 +83,7 @@ let liveClientConnected = false;
 let realPhase: GamePhase = 'Disconnected';
 let realChampSelect: ChampSelectState | null = null;
 let realLiveMatch: LiveMatchState | null = null;
+let lastChampSelectRosterKey = '';
 let lastPostMatch: PostMatchRecord | null = history[0] || null;
 
 // Simulator state (active by default when LoL isn't running so user can immediately preview)
@@ -427,6 +433,59 @@ async function performOcrScan(
   }
   ocrScanInFlight = true;
   try {
+    // In simulator mode (without explicit calibration overrideSlots), roll 3 or 4 fresh augments directly
+    // so the "模拟抽取三选一" button in Electron works identically to browser preview mode.
+    if (simulatorActive && (!overrideSlots || overrideSlots.length === 0)) {
+      const rarities: Array<'silver' | 'gold' | 'prismatic'> = ['silver', 'gold', 'prismatic'];
+      const pickedSet = new Set(simLiveMatch.pickedAugmentIds);
+      const chosenRarity = rarities[Math.floor(Math.random() * rarities.length)];
+      const pool = activeDatabase.augments.filter(
+        (a) => a.rarity === chosenRarity && !pickedSet.has(a.id)
+      );
+      const fallbackPool =
+        pool.length >= 3
+          ? pool
+          : activeDatabase.augments.filter((a) => !pickedSet.has(a.id));
+      const shuffled = [...fallbackPool].sort(() => Math.random() - 0.5);
+      const cardCount: 3 | 4 =
+        settings.calibration.layoutMode === 4
+          ? 4
+          : settings.calibration.layoutMode === 3
+            ? 3
+            : Math.random() < 0.35
+              ? 4
+              : 3;
+      const rolled = shuffled.slice(0, cardCount);
+      const matchedIds = rolled.map((a) => a.id);
+      const rawTexts = rolled.map((a) => a.name);
+      const confidences = rolled.map(() => 0.99);
+      const layoutTag = cardCount === 4 ? '（四选一）' : '';
+
+      simLiveMatch = {
+        ...simLiveMatch,
+        offeredAugmentIds: matchedIds,
+        lastOcrRawTexts: rawTexts,
+        lastOcrConfidences: confidences,
+        lastOcrAt: new Date().toISOString(),
+        lastOcrStatus: `模拟抽取 ${matchedIds.length}/${cardCount} 张海克斯符文${layoutTag}`,
+        lastOcrError: undefined,
+      };
+      broadcastState();
+      return {
+        ok: true,
+        elapsedMs: 12,
+        engine: 'simulator',
+        detectedLayout: cardCount,
+        slots: rolled.map((a, idx) => ({
+          slotIndex: idx,
+          rawText: a.name,
+          matchedAugmentId: a.id,
+          confidence: 0.99,
+          candidates: [{ augmentId: a.id, name: a.name, confidence: 0.99 }],
+        })),
+      };
+    }
+
     const res =
       overrideSlots && overrideSlots.length > 0
         ? await ocrService.scanScreenSlots(overrideSlots, isAuto)
@@ -442,11 +501,20 @@ async function performOcrScan(
       const confidentSlots = res.slots.filter(
         (s) => s.matchedAugmentId !== null && s.confidence >= (isAuto ? 0.62 : 0.48)
       );
-      const matchedIds = confidentSlots
-        .map((s) => s.matchedAugmentId)
-        .filter((id): id is number => id !== null);
+      // Deduplicate identical augment matches across slots, keeping the highest confidence per ID
+      const bestByAugId = new Map<number, { id: number; confidence: number; order: number }>();
+      confidentSlots.forEach((s, idx) => {
+        const id = s.matchedAugmentId;
+        if (id === null) return;
+        const prev = bestByAugId.get(id);
+        if (!prev || s.confidence > prev.confidence) {
+          bestByAugId.set(id, { id, confidence: s.confidence, order: prev ? prev.order : idx });
+        }
+      });
+      const deduped = Array.from(bestByAugId.values()).sort((a, b) => a.order - b.order);
+      const matchedIds = deduped.map((d) => d.id);
       const rawTexts = res.slots.map((s) => s.rawText);
-      const confidences = confidentSlots.map((s) => s.confidence);
+      const confidences = deduped.map((d) => d.confidence);
       const totalSlots = res.detectedLayout || (res.slots.length === 4 ? 4 : 3);
       const layoutTag = totalSlots === 4 ? '（四选一）' : '';
 
@@ -467,7 +535,7 @@ async function performOcrScan(
           target.lastOcrError = undefined;
         } else {
           realLiveMatch = {
-            myChampionId: 0,
+            myChampionId: realChampSelect?.myChampionId || 0,
             level: 3,
             gold: 1400,
             kills: 0,
@@ -475,7 +543,7 @@ async function performOcrScan(
             assists: 0,
             gameTimeSec: 0,
             currentItemIds: [],
-            allyChampionIds: [],
+            allyChampionIds: realChampSelect?.allyChampionIds ? [...realChampSelect.allyChampionIds] : [],
             enemyChampionIds: [],
             pickedAugmentIds: [],
             offeredAugmentIds: matchedIds,
@@ -562,11 +630,16 @@ async function triggerQuickHorseChatSend(): Promise<void> {
       simulatorActive && !lcuConnected
         ? createDemoLiveScout(activeDatabase)
         : await matchQueryService.fetchLiveTenPlayerScout({ phase: activePhase });
-    if (scout.ok) {
+    const freshInputs = selectFreshHorseInputs({
+      phase: activePhase,
+      liveScout: scout.ok ? scout : null,
+      champSelectTeammates: snapshot.champSelect?.teammates,
+    });
+    if (freshInputs.allies.length > 0 || freshInputs.enemies.length > 0) {
       const rules = normalizeHorseRules(settings.horseRules);
       const report = evaluateHorseMatchup({
-        allies: scout.allies,
-        enemies: scout.enemies,
+        allies: freshInputs.allies,
+        enemies: freshInputs.enemies,
         db: activeDatabase,
         rules,
       });
@@ -814,7 +887,16 @@ function setupIpc(): void {
       target.offeredAugmentIds = augmentIds;
     } else if (!simulatorActive) {
       realLiveMatch = {
-        ...createSimulatorLiveMatch(activeDatabase),
+        myChampionId: realChampSelect?.myChampionId || 0,
+        level: 3,
+        gold: 1400,
+        kills: 0,
+        deaths: 0,
+        assists: 0,
+        gameTimeSec: 0,
+        currentItemIds: [],
+        allyChampionIds: realChampSelect?.allyChampionIds ? [...realChampSelect.allyChampionIds] : [],
+        enemyChampionIds: [],
         pickedAugmentIds: [],
         offeredAugmentIds: augmentIds,
       };
@@ -888,7 +970,7 @@ function setupIpc(): void {
         curMeta?.seq || 0,
         curMeta?.patch || ''
       );
-      if (res.ok && res.dataset) {
+      if (res.ok && res.dataset && res.isNewer) {
         activeGlobalStatsOverride = res.dataset;
         activeDatabase = createDatabaseWithGlobalStats(res.dataset);
         await storage.saveGlobalStatsOverride(res.dataset);
@@ -917,6 +999,7 @@ const lcuService = new LcuService(defaultDatabase.meta.patch, {
     }
     if (phase !== 'ChampSelect') {
       realChampSelect = null;
+      lastChampSelectRosterKey = '';
     }
     if (phase !== prevPhase) {
       quickChatDraft = { lines: [], allChat: false };
@@ -934,6 +1017,17 @@ const lcuService = new LcuService(defaultDatabase.meta.patch, {
     broadcastState();
   },
   onChampSelectUpdate: (cs) => {
+    const nextRosterKey = buildChampSelectRosterKey(cs?.teammates);
+    if (nextRosterKey && lastChampSelectRosterKey && nextRosterKey !== lastChampSelectRosterKey) {
+      // Back-to-back ChampSelect (e.g. dodged lobby -> instant new queue) without a Lobby phase poll in between
+      quickChatDraft = { lines: [], allChat: false };
+      matchQueryService.resetScoutCache({ clearPlayerHistory: true });
+    }
+    if (nextRosterKey) {
+      lastChampSelectRosterKey = nextRosterKey;
+    } else if (!cs) {
+      lastChampSelectRosterKey = '';
+    }
     realChampSelect = cs;
     broadcastState();
   },
@@ -1007,18 +1101,14 @@ if (!gotLock) {
       settings.autoScanEnabled = false;
     }
 
-    // Load cached online global win-rate snapshot if newer than bundled
+    // Load cached online global win-rate snapshot ONLY if it matches v1.7+ schema and is strictly newer than bundled
     const cachedOverride = await storage.loadGlobalStatsOverride();
-    if (cachedOverride) {
-      const bundledSeq = defaultDatabase.globalStatsMeta?.seq || 0;
-      const bundledPatch = defaultDatabase.globalStatsMeta?.patch || '';
-      if (
-        cachedOverride.meta.patch !== bundledPatch ||
-        cachedOverride.meta.seq >= bundledSeq
-      ) {
-        activeGlobalStatsOverride = cachedOverride;
-        activeDatabase = createDatabaseWithGlobalStats(cachedOverride);
-      }
+    if (
+      cachedOverride &&
+      isGlobalStatsOverrideCompatibleAndNewer(cachedOverride, defaultDatabase.globalStatsMeta)
+    ) {
+      activeGlobalStatsOverride = cachedOverride;
+      activeDatabase = createDatabaseWithGlobalStats(cachedOverride);
     }
 
     // Auto-fit default calibration to user's actual primary display resolution unless manually customized
@@ -1030,7 +1120,12 @@ if (!gotLock) {
       const primary = screen.getPrimaryDisplay();
       const physW = Math.round(primary.size.width * primary.scaleFactor);
       const physH = Math.round(primary.size.height * primary.scaleFactor);
-      settings.calibration = computePresetCalibration(physW, physH, `自适应 (${physW}×${physH})`);
+      settings.calibration = computePresetCalibration(
+        physW,
+        physH,
+        `自适应 (${physW}×${physH})`,
+        settings.calibration.layoutMode || 'auto'
+      );
     }
 
     history = await storage.loadHistory(createSeedHistory(activeDatabase));

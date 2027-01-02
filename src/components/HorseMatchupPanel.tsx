@@ -99,6 +99,16 @@ export const HorseMatchupPanel: React.FC<Props> = ({
     [phase, liveScout, champSelectTeammates]
   );
 
+  const rosterSignature = useMemo(() => {
+    const a = alliesInput.map((p) => p.puuid).sort().join(',');
+    const e = enemiesInput.map((p) => p.puuid).sort().join(',');
+    return `${phase}|${a}|${e}`;
+  }, [phase, alliesInput, enemiesInput]);
+
+  useEffect(() => {
+    setCustomText(null);
+  }, [rosterSignature]);
+
   const report = useMemo(
     () =>
       evaluateHorseMatchup({
@@ -475,7 +485,7 @@ export const HorseMatchupPanel: React.FC<Props> = ({
                 style={{ padding: '3px 8px', fontSize: 11.5 }}
                 onClick={() => patchHorsePrefs({ detail: 'summary' })}
               >
-                精简(上等/牛马)
+                精简({normRules.labels.top}/{normRules.labels.bottom})
               </button>
               <button
                 className={detail === 'full' ? 'active' : ''}

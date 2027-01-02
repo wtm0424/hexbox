@@ -78,12 +78,24 @@ export const CalibrationView: React.FC<Props> = ({
   const [ocrTestInput, setOcrTestInput] = useState('更方用的描准镜');
   const [customW, setCustomW] = useState(String(settings.calibration.referenceWidth));
   const [customH, setCustomH] = useState(String(settings.calibration.referenceHeight));
+  const [customDirDraft, setCustomDirDraft] = useState(
+    settings.customGameDir || connection.lcuClientPath || ''
+  );
   const [syncingStats, setSyncingStats] = useState(false);
   const [lastSyncNote, setLastSyncNote] = useState<string | null>(null);
 
   useEffect(() => {
     setActiveSubTab(initialSubTab);
   }, [initialSubTab, subTabNonce]);
+
+  useEffect(() => {
+    setCustomW(String(settings.calibration.referenceWidth));
+    setCustomH(String(settings.calibration.referenceHeight));
+  }, [settings.calibration.referenceWidth, settings.calibration.referenceHeight]);
+
+  useEffect(() => {
+    setCustomDirDraft(settings.customGameDir || connection.lcuClientPath || '');
+  }, [settings.customGameDir, connection.lcuClientPath]);
 
   const horseChat = settings.horseChat || DEFAULTS.horseChat;
   const horseRules = useMemo(
@@ -116,10 +128,30 @@ export const CalibrationView: React.FC<Props> = ({
   const handleLabelChange = (key: keyof HorseTierRuleConfig['labels'], value: string) => {
     const nextLabels = { ...labelDrafts, [key]: value };
     setLabelDrafts(nextLabels);
-    void commitHorseRules({
-      labels: nextLabels,
+    // Avoid snapping back to default while the user clears the input or uses Chinese IME composition;
+    // empty values fall back gracefully on blur/Enter via handleLabelCommit.
+    if (value.trim().length > 0) {
+      void commitHorseRules({
+        labels: nextLabels,
+        thresholds: horseRules.thresholds,
+      });
+    }
+  };
+
+  const handleLabelCommit = () => {
+    const normalized = normalizeHorseRules({
+      labels: labelDrafts,
       thresholds: horseRules.thresholds,
     });
+    setLabelDrafts(normalized.labels);
+    void bridge.updateSettings({ horseRules: normalized });
+  };
+
+  const commitCustomGameDir = async (dirValue = customDirDraft) => {
+    const trimmed = dirValue.trim();
+    if (trimmed !== (settings.customGameDir || '')) {
+      await bridge.updateSettings({ customGameDir: trimmed });
+    }
   };
 
   const handleThresholdCommit = (
@@ -259,12 +291,13 @@ export const CalibrationView: React.FC<Props> = ({
       const next = computePresetCalibration(
         res.width,
         res.height,
-        `实机截屏 (${res.width}×${res.height})`
+        `实机截屏 (${res.width}×${res.height})`,
+        settings.calibration.layoutMode || 'auto'
       );
       setCustomW(String(res.width));
       setCustomH(String(res.height));
       await bridge.updateSettings({ calibration: next });
-      onShowToast(`已截取当前屏幕 (${res.width}×${res.height})，请拖动三个框对准符文标题`);
+      onShowToast(`已截取当前屏幕 (${res.width}×${res.height})，可切换 3 卡 / 4 卡拖动金框对准符文标题`);
     } else {
       onShowToast(res.error || '截屏失败');
     }
@@ -532,6 +565,10 @@ export const CalibrationView: React.FC<Props> = ({
                     value={labelDrafts.top}
                     aria-label="最高档称呼"
                     onChange={(e) => handleLabelChange('top', e.target.value)}
+                    onBlur={handleLabelCommit}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter') handleLabelCommit();
+                    }}
                   />
                   <span style={{ fontSize: 12, color: 'var(--text-muted)' }}>
                     强力大腿档（≥ 分数线）
@@ -572,6 +609,10 @@ export const CalibrationView: React.FC<Props> = ({
                     value={labelDrafts.mid}
                     aria-label="中等档称呼"
                     onChange={(e) => handleLabelChange('mid', e.target.value)}
+                    onBlur={handleLabelCommit}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter') handleLabelCommit();
+                    }}
                   />
                   <span style={{ fontSize: 12, color: 'var(--text-muted)' }}>
                     正常发挥档（{horseRules.thresholds.midMin} ~ {horseRules.thresholds.topMin - 1} 分）
@@ -615,6 +656,10 @@ export const CalibrationView: React.FC<Props> = ({
                     value={labelDrafts.lower}
                     aria-label="偏弱档称呼"
                     onChange={(e) => handleLabelChange('lower', e.target.value)}
+                    onBlur={handleLabelCommit}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter') handleLabelCommit();
+                    }}
                   />
                   <span style={{ fontSize: 12, color: 'var(--text-muted)' }}>
                     状态起伏档（{horseRules.thresholds.lowerMin} ~ {horseRules.thresholds.midMin - 1} 分）
@@ -660,6 +705,10 @@ export const CalibrationView: React.FC<Props> = ({
                     value={labelDrafts.bottom}
                     aria-label="垫底档称呼"
                     onChange={(e) => handleLabelChange('bottom', e.target.value)}
+                    onBlur={handleLabelCommit}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter') handleLabelCommit();
+                    }}
                   />
                   <span style={{ fontSize: 12, color: 'var(--text-muted)' }}>
                     连败/低胜率重点关注档
@@ -686,6 +735,10 @@ export const CalibrationView: React.FC<Props> = ({
                     value={labelDrafts.unknown}
                     aria-label="隐藏战绩称呼"
                     onChange={(e) => handleLabelChange('unknown', e.target.value)}
+                    onBlur={handleLabelCommit}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter') handleLabelCommit();
+                    }}
                   />
                   <span style={{ fontSize: 12, color: 'var(--text-muted)' }}>
                     战绩隐私隐藏或无近期对局记录
@@ -1292,15 +1345,24 @@ export const CalibrationView: React.FC<Props> = ({
                 className="input-field mono"
                 style={{ flex: 1, fontSize: 12 }}
                 placeholder="例如：D:\WeGameApps\英雄联盟\LeagueClient"
-                value={settings.customGameDir || connection.lcuClientPath || ''}
-                onChange={(e) => void bridge.updateSettings({ customGameDir: e.target.value })}
+                value={customDirDraft}
+                onChange={(e) => setCustomDirDraft(e.target.value)}
+                onBlur={() => void commitCustomGameDir()}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter') {
+                    void commitCustomGameDir().then(() => bridge.retryLcuConnect());
+                  }
+                }}
               />
               {bridge.isElectron && (
                 <button
                   className="btn btn-secondary btn-sm"
                   onClick={async () => {
                     const dir = await bridge.pickGameDirectory();
-                    if (dir) onShowToast(`已指定游戏目录：${dir}，正在尝试连接...`);
+                    if (dir) {
+                      setCustomDirDraft(dir);
+                      onShowToast(`已指定游戏目录：${dir}，正在尝试连接...`);
+                    }
                   }}
                 >
                   <FolderOpen size={14} />
@@ -1310,6 +1372,7 @@ export const CalibrationView: React.FC<Props> = ({
               <button
                 className="btn btn-primary btn-sm"
                 onClick={async () => {
+                  await commitCustomGameDir();
                   await bridge.retryLcuConnect();
                   onShowToast('已触发重新扫描国服客户端');
                 }}

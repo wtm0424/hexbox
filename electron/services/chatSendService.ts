@@ -146,7 +146,7 @@ export class ChatSendService {
       );
 
       const raw = await fs.readFile(outFile, 'utf8');
-      const parsed = JSON.parse(raw) as PsChatResult;
+      const parsed = JSON.parse(raw.replace(/^\uFEFF/, '').trim()) as PsChatResult;
 
       if (parsed.ok) {
         this.lastSendAt = Date.now();

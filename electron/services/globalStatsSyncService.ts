@@ -351,6 +351,50 @@ export function compileAramHexGlobalStats(raw: {
 }
 
 /**
+ * Compares dot-separated Riot patch strings numerically (e.g. "16.25" > "16.24.1" > "16.9").
+ */
+export function comparePatchVersion(a?: string, b?: string): number {
+  const pa = String(a || '')
+    .split('.')
+    .map((x) => Number.parseInt(x, 10))
+    .filter((n) => Number.isFinite(n));
+  const pb = String(b || '')
+    .split('.')
+    .map((x) => Number.parseInt(x, 10))
+    .filter((n) => Number.isFinite(n));
+  const len = Math.max(pa.length, pb.length);
+  for (let i = 0; i < len; i++) {
+    const va = pa[i] ?? 0;
+    const vb = pb[i] ?? 0;
+    if (va !== vb) return va > vb ? 1 : -1;
+  }
+  return 0;
+}
+
+/**
+ * Validates that a disk-cached online global-stats snapshot has full v1.7+ holdings schema
+ * (boots + starters) AND is strictly newer than the bundled dataset so upgrading the app
+ * never gets shadowed by an older or pre-v1.7 cache file.
+ */
+export function isGlobalStatsOverrideCompatibleAndNewer(
+  override: RawGlobalStatsDataset | null | undefined,
+  bundledMeta?: { patch?: string; seq?: number } | null
+): boolean {
+  if (!override?.meta?.patch || !override.champions) return false;
+  if (Object.keys(override.champions).length < 50) return false;
+  const bootsCount = override.heroBoots ? Object.keys(override.heroBoots).length : 0;
+  const startersCount = override.heroStarters ? Object.keys(override.heroStarters).length : 0;
+  if (bootsCount < 50 || startersCount < 50) return false;
+
+  const bundledPatch = bundledMeta?.patch || '';
+  const bundledSeq = bundledMeta?.seq || 0;
+  const patchCmp = comparePatchVersion(override.meta.patch, bundledPatch);
+  if (patchCmp > 0) return true;
+  if (patchCmp < 0) return false;
+  return (override.meta.seq || 0) > bundledSeq;
+}
+
+/**
  * Fetches and compiles the latest China ARAM: Mayhem global win-rate snapshot from
  * czgreat/aramhex-data (CC BY-NC 4.0) with automatic mainland-China CDN mirror failover.
  */
@@ -416,9 +460,14 @@ export async function fetchLatestGlobalStatsFromMirrors(
       if (champCount < 50) {
         throw new Error(`返回英雄数量异常 (${champCount})`);
       }
+      const bootsCount = dataset.heroBoots ? Object.keys(dataset.heroBoots).length : 0;
+      const startersCount = dataset.heroStarters ? Object.keys(dataset.heroStarters).length : 0;
+      if (bootsCount < 50 || startersCount < 50) {
+        throw new Error(`出装持有率数据不完整 (boots=${bootsCount}, starters=${startersCount})`);
+      }
 
-      const isNewer =
-        dataset.meta.patch !== currentPatch || dataset.meta.seq > currentSeq;
+      const patchCmp = comparePatchVersion(dataset.meta.patch, currentPatch);
+      const isNewer = patchCmp > 0 || (patchCmp === 0 && dataset.meta.seq > currentSeq);
       const matchesWan = Math.round(dataset.meta.validMatches / 10000).toLocaleString('zh-CN');
 
       return {

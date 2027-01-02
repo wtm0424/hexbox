@@ -1197,4 +1197,257 @@ describe('Data-Driven Build Engine & Holdings Pipeline (v1.7.0)', () => {
   });
 });
 
+describe('Full-Repo CR Regression Suite (v1.7.1)', () => {
+  it('guards disk global-stats cache against pre-v1.7 schema shadowing and older patch downgrades', async () => {
+    const {
+      comparePatchVersion,
+      isGlobalStatsOverrideCompatibleAndNewer,
+    } = await import('../electron/services/globalStatsSyncService');
+
+    expect(comparePatchVersion('16.25', '16.9')).toBe(1);
+    expect(comparePatchVersion('16.25.1', '16.25')).toBe(1);
+    expect(comparePatchVersion('16.24', '16.25')).toBe(-1);
+    expect(comparePatchVersion('16.25', '16.25')).toBe(0);
+
+    const makeDataset = (patch: string, seq: number, withV17Holdings: boolean) => {
+      const champions: Record<string, any> = {};
+      const heroBoots: Record<string, any> = {};
+      const heroStarters: Record<string, any> = {};
+      for (let i = 1; i <= 60; i++) {
+        champions[String(i)] = { w: 50, p: 2, g: 1000, r: i, hw: null, hg: 0, hr: null };
+        if (withV17Holdings) {
+          heroBoots[String(i)] = [{ i: '3020', w: 51, p: 60, g: 600 }];
+          heroStarters[String(i)] = [{ i: '3112', w: 52, p: 20, g: 200 }];
+        }
+      }
+      return {
+        meta: {
+          source: 'test',
+          repoUrl: 'https://github.com/czgreat/aramhex-data',
+          license: 'CC BY-NC 4.0',
+          patch,
+          seq,
+          snapshotAt: '2027-01-01T00:00:00Z',
+          validMatches: 60000000,
+          collectedMatches: 60000000,
+          regions: ['CN'],
+          highBandMinRank: 20,
+          highBandMinGames: 10,
+        },
+        champions,
+        heroAugments: {},
+        coreBuilds: {},
+        heroItems: {},
+        heroSpells: {},
+        ...(withV17Holdings ? { heroBoots, heroStarters } : {}),
+      };
+    };
+
+    const bundledMeta = { patch: '16.25', seq: 30 };
+    // Reject pre-v1.7 cache missing heroBoots/heroStarters even if seq is higher
+    expect(
+      isGlobalStatsOverrideCompatibleAndNewer(makeDataset('16.25', 99, false), bundledMeta)
+    ).toBe(false);
+    // Reject older patch even with v1.7 holdings
+    expect(
+      isGlobalStatsOverrideCompatibleAndNewer(makeDataset('16.24', 99, true), bundledMeta)
+    ).toBe(false);
+    // Reject same patch + equal seq
+    expect(
+      isGlobalStatsOverrideCompatibleAndNewer(makeDataset('16.25', 30, true), bundledMeta)
+    ).toBe(false);
+    // Accept same patch + strictly newer seq with v1.7 holdings
+    expect(
+      isGlobalStatsOverrideCompatibleAndNewer(makeDataset('16.25', 31, true), bundledMeta)
+    ).toBe(true);
+    // Accept newer patch with v1.7 holdings
+    expect(
+      isGlobalStatsOverrideCompatibleAndNewer(makeDataset('16.26', 1, true), bundledMeta)
+    ).toBe(true);
+  });
+
+  it('matches active LiveClient player without undefined===undefined bug and resolves case-insensitive champion keys', async () => {
+    const { findActiveLivePlayer, resolveLiveChampionKey } = await import(
+      '../electron/services/liveClientService'
+    );
+
+    const allPlayers = [
+      {
+        championName: '金克丝',
+        rawChampionName: 'game_character_displayname_Jinx',
+        summonerName: '',
+        riotId: 'PlayerOne#1111',
+        riotIdGameName: 'PlayerOne',
+        riotIdTagLine: '1111',
+        team: 'ORDER' as const,
+        level: 6,
+        items: [],
+        scores: { kills: 1, deaths: 2, assists: 3 },
+      },
+      {
+        championName: '费德提克',
+        rawChampionName: 'game_character_displayname_FiddleSticks',
+        summonerName: '',
+        riotId: 'SameName#2222',
+        riotIdGameName: 'SameName',
+        riotIdTagLine: '2222',
+        team: 'CHAOS' as const,
+        level: 7,
+        items: [],
+        scores: { kills: 5, deaths: 1, assists: 8 },
+      },
+      {
+        championName: '拉克斯',
+        rawChampionName: 'game_character_displayname_Lux',
+        summonerName: '',
+        riotId: 'SameName#9999',
+        riotIdGameName: 'SameName',
+        riotIdTagLine: '9999',
+        team: 'CHAOS' as const,
+        level: 7,
+        items: [],
+        scores: { kills: 2, deaths: 2, assists: 4 },
+      },
+    ];
+
+    // Active player has empty/missing summonerName — must match SameName#2222, NOT allPlayers[0] or SameName#9999!
+    const matched = findActiveLivePlayer(
+      {
+        riotId: 'SameName#2222',
+        riotIdGameName: 'SameName',
+        riotIdTagLine: '2222',
+        level: 7,
+        currentGold: 1200,
+      },
+      allPlayers
+    );
+    expect(matched?.riotId).toBe('SameName#2222');
+
+    // Case-insensitive rawChampionName resolution ("FiddleSticks" -> Fiddlesticks key 9)
+    expect(resolveLiveChampionKey(matched!, defaultDatabase)).toBe(9);
+  });
+
+  it('excludes remake matches from SGP player winrate/KDA/streak summaries and resolves non-match scout mode to none', async () => {
+    const { summarizePlayerMatches, resolveScoutSourceMode } = await import(
+      '../electron/services/sgpService'
+    );
+
+    const makeMatch = (id: string, win: boolean, isRemake: boolean) => ({
+      gameId: id,
+      gameCreation: Date.now(),
+      gameDurationSec: isRemake ? 160 : 980,
+      queueId: 2400,
+      queueName: '海克斯大乱斗',
+      isMayhem: true,
+      isRemake,
+      source: 'sgp' as const,
+      me: {
+        puuid: 'p1',
+        riotId: 'Test#1',
+        teamId: 100,
+        championId: 222,
+        champLevel: 16,
+        win,
+        kills: isRemake ? 0 : 10,
+        deaths: isRemake ? 0 : 5,
+        assists: isRemake ? 0 : 10,
+        damageDealt: isRemake ? 500 : 28000,
+        damageTaken: 10000,
+        damageSelfMitigated: 5000,
+        healingDone: 1500,
+        goldEarned: 12000,
+        cs: 40,
+        itemIds: [],
+        augmentIds: [],
+        spell1Id: 4,
+        spell2Id: 32,
+        doubleKills: 0,
+        tripleKills: 0,
+        quadraKills: 0,
+        pentaKills: 0,
+        largestMultiKill: 1,
+      },
+      participants: [],
+    });
+
+    // Latest match is a remake (win=false), followed by 2 real wins -> must show 2 games, 100% WR, +2 streak!
+    const stats = summarizePlayerMatches([
+      makeMatch('g3', false, true),
+      makeMatch('g2', true, false),
+      makeMatch('g1', true, false),
+    ]);
+    expect(stats.totalGames).toBe(2);
+    expect(stats.wins).toBe(2);
+    expect(stats.winRate).toBe(100);
+    expect(stats.streak).toBe(2);
+
+    // Pure-remake history returns 0 valid games instead of false 0% winrate loss
+    const onlyRemake = summarizePlayerMatches([makeMatch('g4', false, true)]);
+    expect(onlyRemake.totalGames).toBe(0);
+    expect(onlyRemake.streak).toBe(0);
+
+    // Unknown gameflow phase outside ChampSelect/InProgress returns 'none'
+    expect(resolveScoutSourceMode('Disconnected', '')).toBe('none');
+    expect(resolveScoutSourceMode('Lobby', '')).toBe('none');
+  });
+
+  it('clamps normalizedToPixels strictly inside image bounds, guards non-match horse inputs, and adapts 4-card copy', async () => {
+    const { normalizedToPixels } = await import('../src/engine/calibration');
+    const { selectFreshHorseInputs } = await import('../src/engine/horseEngine');
+
+    // Extreme right/bottom edge rect must never overflow imageWidth/imageHeight
+    const edge = normalizedToPixels({ x: 0.998, y: 0.998, width: 0.2, height: 0.2 }, 1920, 1080);
+    expect(edge.x + edge.width).toBeLessThanOrEqual(1920);
+    expect(edge.y + edge.height).toBeLessThanOrEqual(1080);
+    expect(edge.width).toBeGreaterThanOrEqual(16);
+    expect(edge.height).toBeGreaterThanOrEqual(12);
+
+    // Non-match phases must never leak stale scout players
+    const leaked = selectFreshHorseInputs({
+      phase: 'Lobby',
+      liveScout: {
+        ok: true,
+        sourcePhase: 'InProgress',
+        updatedAt: '2027-01-01T00:00:00Z',
+        allies: [
+          {
+            puuid: 'old-1',
+            riotId: 'Old#1',
+            team: 'ally',
+            championId: 222,
+            recentGames: 10,
+            recentWinRate: 80,
+            mayhemGames: 5,
+            mayhemWinRate: 80,
+            avgKda: '5.0',
+            streak: 4,
+            badge: '4连胜',
+            topChampionIds: [222],
+          },
+        ],
+        enemies: [],
+        channel: 'sgp',
+      },
+    });
+    expect(leaked.allies).toEqual([]);
+    expect(leaked.enemies).toEqual([]);
+    expect(leaked.isStaleScout).toBe(true);
+
+    // 4-card augment decision uses dynamic card count copy instead of hardcoded "三张卡"/"其余两张卡"
+    const jinx = defaultDatabase.championById.get('Jinx')!;
+    const fourWeakOrNormal = defaultDatabase.augments.filter((a) => a.rarity === 'silver').slice(0, 4);
+    const decision = evaluateAugmentChoices({
+      champion: jinx,
+      offeredAugments: fourWeakOrNormal,
+      pickedAugments: [],
+      allyChampions: [jinx],
+      enemyChampions: [],
+      db: defaultDatabase,
+    });
+    expect(decision.rerollAdvice.detail).not.toContain('三张卡');
+    expect(decision.rerollAdvice.detail).not.toContain('其余两张卡');
+  });
+});
+
+
 

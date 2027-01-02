@@ -136,9 +136,13 @@ export function normalizedToPixels(
   imageWidth: number,
   imageHeight: number
 ): { x: number; y: number; width: number; height: number } {
-  const x = Math.max(0, Math.round(rect.x * imageWidth));
-  const y = Math.max(0, Math.round(rect.y * imageHeight));
-  const width = Math.max(16, Math.min(imageWidth - x, Math.round(rect.width * imageWidth)));
-  const height = Math.max(12, Math.min(imageHeight - y, Math.round(rect.height * imageHeight)));
+  const safeImgW = Math.max(1, Math.floor(imageWidth));
+  const safeImgH = Math.max(1, Math.floor(imageHeight));
+  const minW = Math.min(16, safeImgW);
+  const minH = Math.min(12, safeImgH);
+  const x = Math.min(Math.max(0, safeImgW - minW), Math.max(0, Math.round(rect.x * safeImgW)));
+  const y = Math.min(Math.max(0, safeImgH - minH), Math.max(0, Math.round(rect.y * safeImgH)));
+  const width = Math.max(minW, Math.min(safeImgW - x, Math.round(rect.width * safeImgW)));
+  const height = Math.max(minH, Math.min(safeImgH - y, Math.round(rect.height * safeImgH)));
   return { x, y, width, height };
 }

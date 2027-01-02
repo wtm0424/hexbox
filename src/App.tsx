@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   BookOpen,
   Crosshair,
@@ -42,6 +42,19 @@ export function App() {
   const [globalStatsOverride, setGlobalStatsOverride] = useState<RawGlobalStatsDataset | null>(null);
   const [showEmbeddedOverlay, setShowEmbeddedOverlay] = useState(false);
   const [toast, setToast] = useState<string | null>(null);
+  const toastTimerRef = useRef<number | null>(null);
+
+  const showToast = useCallback((msg: string, durationMs = 3400) => {
+    if (toastTimerRef.current !== null) {
+      window.clearTimeout(toastTimerRef.current);
+      toastTimerRef.current = null;
+    }
+    setToast(msg);
+    toastTimerRef.current = window.setTimeout(() => {
+      setToast((prev) => (prev === msg ? null : prev));
+      toastTimerRef.current = null;
+    }, durationMs);
+  }, []);
 
   const activeDb = useMemo(
     () => createDatabaseWithGlobalStats(globalStatsOverride),
@@ -91,26 +104,20 @@ export function App() {
     });
     const unsubToast = bridge.onToast?.((msg) => {
       if (mounted && msg) {
-        setToast(msg);
-        window.setTimeout(() => {
-          setToast((prev) => (prev === msg ? null : prev));
-        }, 3600);
+        showToast(msg, 3600);
       }
     });
     return () => {
       mounted = false;
+      if (toastTimerRef.current !== null) {
+        window.clearTimeout(toastTimerRef.current);
+        toastTimerRef.current = null;
+      }
       unsub();
       unsubStats?.();
       unsubToast?.();
     };
-  }, [bridge]);
-
-  const showToast = (msg: string) => {
-    setToast(msg);
-    window.setTimeout(() => {
-      setToast((prev) => (prev === msg ? null : prev));
-    }, 3400);
-  };
+  }, [bridge, showToast]);
 
   const toggleTheme = async () => {
     const next: 'light' | 'dark' = activeTheme === 'light' ? 'dark' : 'light';
@@ -160,7 +167,7 @@ export function App() {
           </div>
           <div>
             <div className="brand-title">HexPilot</div>
-            <div className="brand-sub mono">v1.7.0 · 数据 {activeDb.meta.patch}</div>
+            <div className="brand-sub mono">v1.7.1 · 数据 {activeDb.meta.patch}</div>
           </div>
         </div>
 
@@ -266,7 +273,7 @@ export function App() {
                 安全模式
               </span>
               <span style={{ color: 'var(--emerald)', fontSize: 11 }}>
-                {state.settings.strictReadOnlyMode ? '纯只读锁定' : '零模拟/不注入'}
+                {state.settings.strictReadOnlyMode ? '纯只读锁定' : '零注入/按需发送'}
               </span>
             </div>
           </div>
@@ -384,6 +391,7 @@ export function App() {
                   theme={activeTheme}
                   horseChatPrefs={state.settings.horseChat}
                   horseRules={state.settings.horseRules}
+                  strictReadOnlyMode={Boolean(state.settings.strictReadOnlyMode)}
                   onShowToast={showToast}
                 />
               )}

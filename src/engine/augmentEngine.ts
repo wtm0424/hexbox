@@ -298,7 +298,17 @@ export function scoreSingleAugment(input: ScoreAugmentInput): {
   if (augment.linkedItemId) {
     const linked = db.itemById.get(augment.linkedItemId);
     if (linked) {
+      const linkedStat = db.getItemGlobalStat(champion.key, linked.id);
+      const sheenFits =
+        linked.id === '3057' &&
+        ['3078', '3100', '6662', '3508'].some((id) => {
+          const st = db.getItemGlobalStat(champion.key, id);
+          return Boolean(st && st.pickRate >= 4);
+        });
+      const dataBackedFit = Boolean(linkedStat && linkedStat.pickRate >= 5);
       const itemFits =
+        dataBackedFit ||
+        sheenFits ||
         (linked.traits.includes('ap') && (champion.damageType === 'ap' || champion.damageType === 'hybrid')) ||
         (linked.traits.includes('ad') && (champion.damageType === 'ad' || champion.damageType === 'hybrid')) ||
         (linked.traits.includes('tank') && champion.damageType === 'tank') ||
@@ -492,15 +502,19 @@ export function evaluateAugmentChoices(params: {
   const rerollThreshold = rarity === 'prismatic' ? 74 : rarity === 'gold' ? 70 : 66;
   const shouldReroll = Boolean(best && best.score < rerollThreshold);
 
-  let headline = '等待识别或选择三张海克斯卡片';
-  let detail = '按快捷键抓取屏幕三选一区域，或直接在下方搜索选择卡片进行离线评分。';
+  const cardCount = offeredAugments.length;
+  const cardCountText = `${cardCount} 张卡`;
+  const otherCardText = cardCount > 1 ? `其余 ${cardCount - 1} 张卡` : '候选卡';
+
+  let headline = '等待识别或选择本轮海克斯卡片';
+  let detail = '按快捷键抓取屏幕三选一/四选一区域，或直接在下方搜索选择卡片进行离线评分。';
 
   if (best) {
     const wrTag =
       best.globalWinRate !== undefined ? ` · 国服胜率 ${best.globalWinRate.toFixed(1)}%` : '';
     if (shouldReroll) {
       headline = `建议刷新（当前最高仅 ${best.score} 分 · ${best.tier}${wrTag}）`;
-      detail = `本轮三张卡对 ${champion.name} 均非核心质变，如还有刷新次数建议优先赌更契合的流派卡；若无刷新则选 #1「${best.augment.name}」。`;
+      detail = `本轮 ${cardCountText}对 ${champion.name} 均非核心质变，如还有刷新次数建议优先赌更契合的流派卡；若无刷新则选 #1「${best.augment.name}」。`;
     } else if (best.score >= 86) {
       headline = `强烈建议直接拿「${best.augment.name}」（${best.score} 分 · ${best.tier}${wrTag}）`;
       detail = `属于 ${champion.name} 的顶级核心符文，无需消耗刷新次数；选完后记得点击「确认已选」自动刷新出装建议。`;
@@ -510,7 +524,7 @@ export function evaluateAugmentChoices(params: {
       detail =
         gap <= 3 && sorted[1]
           ? `与次选「${sorted[1].augment.name}」分差较小，可根据本局更缺输出还是保命二选一。`
-          : `相比其余两张卡综合收益领先明显，稳健拿下即可。`;
+          : `相比${otherCardText}综合收益领先明显，稳健拿下即可。`;
     }
   }
 

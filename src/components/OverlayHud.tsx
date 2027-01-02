@@ -559,12 +559,17 @@ export const OverlayHud: React.FC<Props> = ({
                   disabled={scanning}
                 >
                   {scanning ? <RefreshCw size={13} /> : <Camera size={13} />}
-                  {scanning ? '识别中...' : `识别三选一 (${settings.scanHotkey})`}
+                  {scanning ? '识别中...' : `识别三/四选一 (${settings.scanHotkey})`}
                 </button>
                 <button
                   className={`btn btn-sm ${settings.autoScanEnabled ? 'btn-emerald' : 'btn-secondary'}`}
                   style={{ fontSize: 11, padding: '5px 8px' }}
-                  title="默认关闭以零后台占用（按 Alt+F 随时手动识别）；开启后每 4.5 秒仅在画面变化时自动检测"
+                  disabled={settings.strictReadOnlyMode}
+                  title={
+                    settings.strictReadOnlyMode
+                      ? '已开启纯只读安全模式，后台自动识别已锁定（仍可按快捷键手动识别）'
+                      : '默认关闭以零后台占用（按 Alt+F 随时手动识别）；开启后每 4.5 秒仅在画面变化时自动检测'
+                  }
                   onClick={() => bridge.updateSettings({ autoScanEnabled: !settings.autoScanEnabled })}
                 >
                   自动:{settings.autoScanEnabled ? '开' : '关'}
@@ -584,16 +589,20 @@ export const OverlayHud: React.FC<Props> = ({
                   style={{
                     fontSize: 11,
                     lineHeight: 1.4,
-                    color: liveMatch?.lastOcrError ? 'var(--amber)' : 'var(--text-secondary)',
+                    color: localMsg
+                      ? 'var(--gold-bright)'
+                      : liveMatch?.lastOcrError
+                        ? 'var(--amber)'
+                        : 'var(--text-secondary)',
                   }}
                 >
-                  {liveMatch?.lastOcrError || localMsg || liveMatch?.lastOcrStatus}
+                  {localMsg || liveMatch?.lastOcrError || liveMatch?.lastOcrStatus}
                 </div>
               )}
 
               {!decision && !liveMatch?.lastOcrError && !localMsg && (
                 <div style={{ fontSize: 11.5, color: 'var(--text-secondary)', lineHeight: 1.45 }}>
-                  游戏弹出海克斯三选一时，点上方按钮或按 <span className="mono">{settings.scanHotkey}</span> 立即识别打分
+                  游戏弹出海克斯三/四选一时，点上方按钮或按 <span className="mono">{settings.scanHotkey}</span> 立即识别打分
                   {settings.autoScanEnabled ? '（已开启自动识别）' : ''}。
                 </div>
               )}
@@ -753,7 +762,12 @@ export const OverlayHud: React.FC<Props> = ({
                         <button
                           className={`btn btn-sm ${isPicked ? 'btn-emerald' : 'btn-secondary'}`}
                           style={{ padding: '2px 8px', fontSize: 11 }}
-                          onClick={() => bridge.confirmPickedAugment(rec.augment.id)}
+                          title={isPicked ? '再次点击取消已选' : '标记为本局已选并刷新出装推荐'}
+                          onClick={() =>
+                            isPicked
+                              ? bridge.removePickedAugment(rec.augment.id)
+                              : bridge.confirmPickedAugment(rec.augment.id)
+                          }
                         >
                           <Check size={12} />
                           {isPicked ? '已选' : '选这张'}
@@ -869,6 +883,11 @@ export const OverlayHud: React.FC<Props> = ({
                 <div style={{ fontSize: 10.5, color: 'var(--text-muted)' }}>
                   {horseReport.advantageLabel}
                 </div>
+                {localMsg && (
+                  <div style={{ fontSize: 10.5, color: 'var(--gold-bright)', lineHeight: 1.35 }}>
+                    {localMsg}
+                  </div>
+                )}
                 {horseReport.allies.topHorse && (
                   <div className="row" style={{ justifyContent: 'space-between', fontSize: 11 }}>
                     <span style={{ color: 'var(--emerald)', fontWeight: 700 }}>
@@ -919,7 +938,7 @@ export const OverlayHud: React.FC<Props> = ({
             <div style={{ fontSize: 13, fontWeight: 700, marginBottom: 6 }}>悬浮窗待命中</div>
             <div style={{ fontSize: 11.5, color: 'var(--text-secondary)', lineHeight: 1.5 }}>
               进入海克斯大乱斗选人或对局后自动切换面板，按{' '}
-              <span className="mono">{settings.scanHotkey}</span> 随时识别三选一。
+              <span className="mono">{settings.scanHotkey}</span> 随时识别三/四选一。
             </div>
           </div>
         )}

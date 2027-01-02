@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Award,
   ChevronDown,
@@ -57,6 +57,7 @@ interface Props {
   theme: 'light' | 'dark';
   horseChatPrefs?: HorseChatPreferences;
   horseRules?: HorseTierRuleConfig;
+  strictReadOnlyMode?: boolean;
   onShowToast: (msg: string) => void;
 }
 
@@ -112,6 +113,7 @@ export const MatchLookupView: React.FC<Props> = ({
   theme,
   horseChatPrefs,
   horseRules,
+  strictReadOnlyMode = false,
   onShowToast,
 }) => {
   const [subMode, setSubMode] = useState<'player' | 'scout'>(initialTarget?.mode || 'player');
@@ -142,6 +144,11 @@ export const MatchLookupView: React.FC<Props> = ({
   // Live 10-player scout
   const [scoutLoading, setScoutLoading] = useState(false);
   const [scoutResult, setScoutResult] = useState<LiveTenPlayerScoutResult | null>(null);
+  const [sendingScoutChat, setSendingScoutChat] = useState(false);
+
+  // Monotonic request IDs prevent slower earlier responses from clobbering newer tab/search results
+  const lookupReqIdRef = useRef(0);
+  const scoutReqIdRef = useRef(0);
 
   // PNG Score Card modal
   const [scoreCardLoading, setScoreCardLoading] = useState(false);
@@ -166,6 +173,7 @@ export const MatchLookupView: React.FC<Props> = ({
     targetQuery: string,
     opts?: { mayhemOnly?: boolean; appendStart?: number }
   ) => {
+    const reqId = ++lookupReqIdRef.current;
     const onlyMayhem = opts?.mayhemOnly ?? mayhemOnly;
     const isAppend = typeof opts?.appendStart === 'number' && opts.appendStart > 0;
     const startIdx = opts?.appendStart ?? 0;
@@ -181,14 +189,19 @@ export const MatchLookupView: React.FC<Props> = ({
         mayhemOnly: onlyMayhem,
       });
 
+      if (lookupReqIdRef.current !== reqId) return;
+
       setNextOffset(startIdx + pageStep);
 
-      if (isAppend && res.ok && result?.ok) {
-        const seen = new Set(result.matches.map((m) => m.gameId));
-        const merged = [...result.matches, ...res.matches.filter((m) => !seen.has(m.gameId))];
-        setResult({
-          ...res,
-          matches: merged,
+      if (isAppend && res.ok) {
+        setResult((prev) => {
+          if (!prev?.ok) return res;
+          const seen = new Set(prev.matches.map((m) => m.gameId));
+          const merged = [...prev.matches, ...res.matches.filter((m) => !seen.has(m.gameId))];
+          return {
+            ...res,
+            matches: merged,
+          };
         });
       } else {
         setResult(res);
@@ -199,7 +212,7 @@ export const MatchLookupView: React.FC<Props> = ({
       if (res.ok && res.summoner) {
         upsertTab({
           key: targetQuery,
-          label: targetQuery ? res.summoner.displayName : res.summoner.displayName,
+          label: res.summoner.displayName,
           profileIconId: res.summoner.profileIconId,
           isSelf: targetQuery === '',
         });
@@ -210,21 +223,27 @@ export const MatchLookupView: React.FC<Props> = ({
         onShowToast(res.error);
       }
     } finally {
-      setLoading(false);
-      setLoadingMore(false);
+      if (lookupReqIdRef.current === reqId) {
+        setLoading(false);
+        setLoadingMore(false);
+      }
     }
   };
 
   const runLiveScout = async (force = false) => {
+    const reqId = ++scoutReqIdRef.current;
     setScoutLoading(true);
     try {
       const res = await bridge.fetchLiveTenPlayerScout({ force });
+      if (scoutReqIdRef.current !== reqId) return;
       setScoutResult(res);
       if (!res.ok && res.error) {
         onShowToast(res.error);
       }
     } finally {
-      setScoutLoading(false);
+      if (scoutReqIdRef.current === reqId) {
+        setScoutLoading(false);
+      }
     }
   };
 
@@ -1604,7 +1623,7 @@ export const MatchLookupView: React.FC<Props> = ({
           : null;
 
         const handleSendScoutHorses = async () => {
-          if (!scoutHorseReport) return;
+          if (!scoutHorseReport || sendingScoutChat) return;
           const lines = buildHorseChatLines(scoutHorseReport, {
             scope: horseChatPrefs?.scope ?? 'both',
             detail: horseChatPrefs?.detail ?? 'summary',
@@ -1616,13 +1635,18 @@ export const MatchLookupView: React.FC<Props> = ({
             onShowToast('当前暂无可发送的战力播报文案');
             return;
           }
-          const res = await bridge.sendChatMessages({
-            lines,
-            mode: 'auto',
-            allChat: false,
-            focusGame: true,
-          });
-          onShowToast(res.message || res.error || (res.ok ? '已发送' : '操作失败'));
+          setSendingScoutChat(true);
+          try {
+            const res = await bridge.sendChatMessages({
+              lines,
+              mode: 'auto',
+              allChat: false,
+              focusGame: true,
+            });
+            onShowToast(res.message || res.error || (res.ok ? '已发送' : '操作失败'));
+          } finally {
+            setSendingScoutChat(false);
+          }
         };
 
         return (
@@ -1651,11 +1675,16 @@ export const MatchLookupView: React.FC<Props> = ({
                   {scoutHorseReport && (
                     <button
                       className="btn btn-secondary btn-sm"
+                      disabled={strictReadOnlyMode || sendingScoutChat}
                       onClick={() => void handleSendScoutHorses()}
-                      title="选人阶段直发 LCU 聊天室；对局内自动切回游戏并通过 Unicode 一键发队内"
+                      title={
+                        strictReadOnlyMode
+                          ? '已开启纯只读安全模式，请在设置中心关闭后再一键发送'
+                          : '选人阶段直发 LCU 聊天室；对局内自动切回游戏并通过 Unicode 一键发队内'
+                      }
                     >
                       <Send size={13} />
-                      一键发到游戏内
+                      {sendingScoutChat ? '发送中...' : '一键发到游戏内'}
                     </button>
                   )}
                   <button

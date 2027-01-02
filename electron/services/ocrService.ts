@@ -262,7 +262,7 @@ export class OcrService {
       );
 
       const rawJson = await fs.readFile(outJsonPath, 'utf8');
-      const parsed = JSON.parse(rawJson.trim()) as {
+      const parsed = JSON.parse(rawJson.replace(/^\uFEFF/, '').trim()) as {
         ok?: boolean;
         errorCode?: string;
         error?: string;

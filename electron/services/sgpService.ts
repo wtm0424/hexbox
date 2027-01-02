@@ -305,7 +305,8 @@ export function parseLcuGame(
 }
 
 export function summarizePlayerMatches(matches: DetailedMatch[]): PlayerLookupStats {
-  const totalGames = matches.length;
+  const validMatches = matches.filter((m) => !m.isRemake);
+  const totalGames = validMatches.length;
   let wins = 0;
   let k = 0;
   let d = 0;
@@ -317,7 +318,7 @@ export function summarizePlayerMatches(matches: DetailedMatch[]): PlayerLookupSt
   const champMap = new Map<number, { games: number; wins: number }>();
   const augMap = new Map<number, { games: number; wins: number }>();
 
-  for (const m of matches) {
+  for (const m of validMatches) {
     const me = m.me;
     if (me.win) wins++;
     k += me.kills;
@@ -468,7 +469,7 @@ export function resolveScoutSourceMode(
   // Fallback when /lol-gameflow/v1/session phase wasn't available
   if (activePhase === 'ChampSelect') return 'champ-select';
   if (activePhase === 'InProgress') return 'in-progress';
-  return 'champ-select';
+  return 'none';
 }
 
 export class MatchQueryService {

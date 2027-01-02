@@ -31,11 +31,14 @@ export const FullscreenCalibration: React.FC<Props> = ({ state, bridge }) => {
   };
 
   const handleSave = async () => {
+    const dpr = window.devicePixelRatio || 1;
+    const physW = Math.round(window.screen.width * dpr);
+    const physH = Math.round(window.screen.height * dpr);
     await bridge.updateSettings({
       calibration: {
-        presetName: `全屏真机校准 (${window.screen.width}×${window.screen.height})`,
-        referenceWidth: window.screen.width,
-        referenceHeight: window.screen.height,
+        presetName: `全屏真机校准 (${physW}×${physH})`,
+        referenceWidth: physW,
+        referenceHeight: physH,
         slots: slots3,
         slots4,
         layoutMode: state.settings.calibration.layoutMode || 'auto',
