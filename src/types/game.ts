@@ -124,6 +124,17 @@ export interface ItemGlobalStat {
   games: number;
 }
 
+export interface HeroItemEntryGlobalStat extends ItemGlobalStat {
+  itemId: string;
+}
+
+export interface AugmentItemGlobalStat {
+  itemId: string;
+  winRate: number; // %
+  delta: number; // % lift vs control/baseline
+  games: number;
+}
+
 export interface SpellPairGlobalStat {
   spells: [number, number];
   winRate: number; // %
@@ -140,6 +151,9 @@ export interface RawGlobalStatsDataset {
   heroAugments: Record<string, Record<string, [number, number, number | null, number]>>;
   coreBuilds: Record<string, Array<{ items: string[]; w: number; p: number; g: number }>>;
   heroItems: Record<string, Record<string, [number, number, number]>>;
+  heroBoots?: Record<string, Array<[string, number, number, number]>>;
+  heroStarters?: Record<string, Array<[string, number, number, number]>>;
+  heroAugmentItems?: Record<string, Record<string, Array<[string, number, number, number]>>>;
   heroSpells: Record<string, Array<{ s: [number, number]; w: number; p: number; g: number }>>;
 }
 
@@ -276,15 +290,37 @@ export interface ChampSelectAdvice {
   benchSuggestions: BenchSuggestion[];
 }
 
+export type CoreBuildVariantTag = '主流稳健' | '高胜率' | '备选流派';
+
 export interface BuildRecommendation {
   starter: GameItem | null;
+  starterMeta?: {
+    winRate?: number;
+    pickRate?: number;
+    games?: number;
+    reason?: string;
+  };
   boots: GameItem;
+  bootsMeta?: {
+    winRate?: number;
+    pickRate?: number;
+    games?: number;
+    reason: string;
+    alternates?: Array<{
+      item: GameItem;
+      winRate?: number;
+      pickRate?: number;
+      games?: number;
+    }>;
+  };
+  activeBuildIndex?: number;
   coreItems: Array<{
     item: GameItem;
     reason: string;
     forcedByAugment?: string;
     winRate?: number;
     pickRate?: number;
+    delta?: number;
     games?: number;
   }>;
   situationalItems: Array<{
@@ -298,6 +334,14 @@ export interface BuildRecommendation {
     items: GameItem[];
     winRate: number;
     pickRate: number;
+    games: number;
+    tag?: CoreBuildVariantTag;
+  }>;
+  augmentItemSynergies?: Array<{
+    augmentName: string;
+    item: GameItem;
+    winRate: number;
+    delta: number;
     games: number;
   }>;
   buildSummary: string;

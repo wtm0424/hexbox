@@ -137,7 +137,12 @@ function detectLinkedItem(apiName, name) {
   if (key.includes('upgrade_ie') || name.includes('无尽之刃')) return '3031';
   if (key.includes('upgrade_zh') || name.includes('中娅')) return '3157';
   if (key.includes('immolate') || name.includes('献祭')) return '3068';
-  if (key.includes('hubris') || name.includes('傲慢')) return '6697';
+  if (key.includes('hubris') || name.includes('狂妄') || name.includes('傲慢')) return '126697';
+  if (key.includes('swordofblossom') || name.includes('花晓之剑')) return '124011';
+  if (key.includes('sunderedsky') || name.includes('焚天')) return '6610';
+  if (key.includes('upgrade_ravenous') || name.includes('贪欲九头蛇')) return '3074';
+  if (key.includes('deathdance') || name.includes('死亡之舞')) return '6333';
+  if (key.includes('stormsurge') || name.includes('风暴狂涌')) return '4646';
   if (key.includes('heartsteel') || name.includes('心之钢')) return '3084';
   if (key.includes('mikael') || name.includes('米凯尔')) return '3222';
   if (key.includes('sheen') || name.includes('耀光')) return '3078';
@@ -562,6 +567,20 @@ async function main() {
 
   console.log(`    Compiled ${champions.length} official champions.`);
 
+  const TEAR_UPGRADE_MAP = {
+    3040: '3003', // 炽天使之拥 -> 大天使之杖
+    3042: '3004', // 魔切 -> 魔宗
+    3121: '3119', // 末日寒冬 -> 凛冬之临
+    2530: '2526', // 歌之权冠 -> 耳语头环
+  };
+  const COMPLETED_BOOT_IDS = new Set(['3006', '3008', '3009', '3020', '3047', '3111', '3158']);
+  const GUARDIAN_STARTER_IDS = new Set(['2051', '3112', '3177', '3184']);
+  const EXCLUDED_ITEM_IDS = new Set(['3400', '228002', '223069', '226668', '994403', '3599', '3600']);
+  const normalizeItemId = (id) => {
+    const s = String(id ?? '').trim();
+    return TEAR_UPGRADE_MAP[s] || s;
+  };
+
   const items = [];
   const seenItemIds = new Set();
   const seenItemNames = new Set();
@@ -574,8 +593,18 @@ async function main() {
     if (seenItemNames.has(item.name)) continue;
     const totalGold = Number(item.gold.total || 0);
     const isBoots = (item.tags || []).includes('Boots') && totalGold >= 900;
-    const isStarter = totalGold >= 950 && totalGold <= 1400 && (!item.into || item.into.length === 0) && /守护者/.test(item.name);
-    const isCompleted = (!item.into || item.into.length === 0) && totalGold >= 2100;
+    const isStarter =
+      GUARDIAN_STARTER_IDS.has(String(id)) ||
+      (totalGold >= 950 &&
+        totalGold <= 1400 &&
+        (!item.into || item.into.length === 0) &&
+        /守护者/.test(item.name));
+    const onlyUpgradesToTearTransform =
+      Array.isArray(item.into) &&
+      item.into.length > 0 &&
+      item.into.every((nextId) => Boolean(TEAR_UPGRADE_MAP[String(nextId)]));
+    const isCompleted =
+      (!item.into || item.into.length === 0 || onlyUpgradesToTearTransform) && totalGold >= 2000;
     if (!isBoots && !isStarter && !isCompleted) continue;
 
     seenItemIds.add(String(id));
@@ -642,6 +671,8 @@ async function main() {
     ahHighHeroAugs,
     ahCoreBuilds,
     ahHeroItems,
+    ahHeroItemHoldings,
+    ahHeroAugmentItems,
     ahEqHeroes,
     ahHeroSpells,
     ahItemMeta,
@@ -653,6 +684,8 @@ async function main() {
     fetchJson(`${statBase}/bands/high/hero_augments.json`).catch(() => ({})),
     fetchJson(`${statBase}/core_builds.json`).catch(() => ({})),
     fetchJson(`${statBase}/hero_items.json`).catch(() => ({})),
+    fetchJson(`${statBase}/hero_item_holdings.json`).catch(() => ({})),
+    fetchJson(`${statBase}/hero_augment_items.json`).catch(() => ({})),
     fetchJson(`${statBase}/equipment_heroes.json`).catch(() => ({})),
     fetchJson(`${statBase}/hero_spells.json`).catch(() => ({})),
     fetchJson(`${statBase}/item_metadata.json`).catch(() => ({})),
@@ -660,23 +693,61 @@ async function main() {
 
   const round2 = (n) => Math.round(Number(n || 0) * 100) / 100;
   const pct2 = (ratio) => round2(Number(ratio || 0) * 100);
+  const hasItemMeta = Boolean(ahItemMeta && Object.keys(ahItemMeta).length > 0);
+  const isCompletedShopItem = (normId, coreSet) => {
+    if (!normId || EXCLUDED_ITEM_IDS.has(normId)) return false;
+    if (COMPLETED_BOOT_IDS.has(normId) || GUARDIAN_STARTER_IDS.has(normId)) return false;
+    if (coreSet.has(normId)) return true;
+    if (hasItemMeta) {
+      const im = ahItemMeta?.[normId];
+      if (!im) return false;
+      return im.category === 'complete_equipment';
+    }
+    return true;
+  };
 
-  // Merge Mayhem-exclusive / missing items referenced in core_builds & hero_items (e.g., 123430 毁坏仪式, 124011 花晓之剑)
+  // Merge Mayhem-exclusive / missing purchasable completed items referenced in stats (e.g., 123430, 124011, 126697)
   const referencedItemIds = new Set();
   for (const builds of Object.values(ahCoreBuilds || {})) {
     for (const b of builds || []) {
-      for (const id of b.items || []) referencedItemIds.add(String(id));
+      for (const id of b.items || []) referencedItemIds.add(normalizeItemId(id));
     }
   }
   for (const itemMap of Object.values(ahHeroItems || {})) {
     for (const [id, st] of Object.entries(itemMap || {})) {
-      if (Number(st?.games || 0) >= 500) referencedItemIds.add(String(id));
+      if (Number(st?.games || 0) >= 500) referencedItemIds.add(normalizeItemId(id));
+    }
+  }
+  for (const itemMap of Object.values(ahHeroItemHoldings || {})) {
+    for (const [id, st] of Object.entries(itemMap || {})) {
+      if (Number(st?.games || 0) >= 500) {
+        const normId = normalizeItemId(id);
+        if (
+          COMPLETED_BOOT_IDS.has(normId) ||
+          GUARDIAN_STARTER_IDS.has(normId) ||
+          ahItemMeta?.[normId]?.category === 'complete_equipment'
+        ) {
+          referencedItemIds.add(normId);
+        }
+      }
+    }
+  }
+  for (const augMap of Object.values(ahHeroAugmentItems || {})) {
+    for (const info of Object.values(augMap || {})) {
+      for (const it of info?.items || []) {
+        if (!it?.low_sample && Number(it?.games || 0) >= 500) {
+          const normId = normalizeItemId(it.item);
+          if (ahItemMeta?.[normId]?.category === 'complete_equipment') {
+            referencedItemIds.add(normId);
+          }
+        }
+      }
     }
   }
 
   let addedMayhemItems = 0;
   for (const itemId of referencedItemIds) {
-    if (seenItemIds.has(itemId)) continue;
+    if (seenItemIds.has(itemId) || EXCLUDED_ITEM_IDS.has(itemId)) continue;
     const im = ahItemMeta?.[itemId];
     const ddItem = itemData.data?.[itemId];
     const name = im?.name || ddItem?.name;
@@ -698,8 +769,8 @@ async function main() {
       plaintext: ddItem?.plaintext || `海克斯大乱斗成装 (${totalGold}G)`,
       tags,
       traits: inferItemTraits(fakeItemObj),
-      isBoots: tags.includes('Boots'),
-      isStarter: false,
+      isBoots: COMPLETED_BOOT_IDS.has(itemId) || tags.includes('Boots'),
+      isStarter: GUARDIAN_STARTER_IDS.has(itemId),
       iconUrl: im?.icon || `https://ddragon.leagueoflegends.com/cdn/${patch}/img/item/${itemId}.png`,
     });
     addedMayhemItems++;
@@ -746,7 +817,7 @@ async function main() {
   for (const [ck, builds] of Object.entries(ahCoreBuilds || {})) {
     if (!Array.isArray(builds) || builds.length === 0) continue;
     gsCoreBuilds[ck] = builds.slice(0, 3).map((b) => ({
-      items: (b.items || []).map(String),
+      items: (b.items || []).map(normalizeItemId),
       w: pct2(b.win),
       p: pct2(b.pick),
       g: Number(b.games || 0),
@@ -754,29 +825,138 @@ async function main() {
   }
 
   const gsHeroItems = {};
-  for (const [ck, itemMap] of Object.entries(ahHeroItems || {})) {
-    const denom = Math.max(1, Number(ahEqHeroes?.[ck]?.games || ahHeroes?.[ck]?.games || 1));
-    const coreSet = new Set(
-      (gsCoreBuilds[ck] || []).flatMap((b) => b.items)
-    );
-    const entries = Object.entries(itemMap || {})
-      .map(([id, st]) => ({
-        id: String(id),
-        w: pct2(st.win_rate),
-        p: pct2(Number(st.games || 0) / denom),
-        g: Number(st.games || 0),
-      }))
-      .filter((x) => coreSet.has(x.id) || x.g >= 200);
+  const gsHeroBoots = {};
+  const gsHeroStarters = {};
+  const allItemChampKeys = new Set([
+    ...Object.keys(ahHeroItemHoldings || {}),
+    ...Object.keys(ahHeroItems || {}),
+    ...Object.keys(gsCoreBuilds),
+  ]);
 
-    // Keep all core-build items plus top 24 most-built items per champion
-    const sorted = entries.sort((a, b) => b.g - a.g);
+  for (const ck of allItemChampKeys) {
+    const denom = Math.max(1, Number(ahEqHeroes?.[ck]?.games || ahHeroes?.[ck]?.games || 1));
+    const coreSet = new Set((gsCoreBuilds[ck] || []).flatMap((b) => b.items));
+    const holdingMap = ahHeroItemHoldings?.[ck];
+    const fallbackItemMap = ahHeroItems?.[ck];
+
+    if (holdingMap) {
+      const bootEntries = [];
+      const starterEntries = [];
+      for (const [rawId, st] of Object.entries(holdingMap)) {
+        const id = String(rawId);
+        const games = Number(st?.games || 0);
+        if (COMPLETED_BOOT_IDS.has(id) && games >= 100) {
+          bootEntries.push({ id, w: pct2(st?.win_rate), g: games });
+        } else if (GUARDIAN_STARTER_IDS.has(id) && games >= 50) {
+          starterEntries.push({ id, w: pct2(st?.win_rate), g: games });
+        }
+      }
+      if (bootEntries.length > 0) {
+        const bootTotal = Math.max(1, bootEntries.reduce((acc, x) => acc + x.g, 0));
+        gsHeroBoots[ck] = bootEntries
+          .sort((a, b) => b.g - a.g)
+          .slice(0, 3)
+          .map((x) => [x.id, x.w, pct2(x.g / bootTotal), x.g]);
+      }
+      if (starterEntries.length > 0) {
+        const starterTotal = Math.max(1, starterEntries.reduce((acc, x) => acc + x.g, 0));
+        gsHeroStarters[ck] = starterEntries
+          .sort((a, b) => b.g - a.g)
+          .slice(0, 2)
+          .map((x) => [x.id, x.w, pct2(x.g / starterTotal), x.g]);
+      }
+    }
+
+    const merged = new Map();
+    const sourceMap = holdingMap && Object.keys(holdingMap).length > 0 ? holdingMap : fallbackItemMap;
+    for (const [rawId, st] of Object.entries(sourceMap || {})) {
+      const normId = normalizeItemId(rawId);
+      if (!isCompletedShopItem(normId, coreSet)) continue;
+      const games = Number(st?.games || 0);
+      if (games <= 0) continue;
+      const wins =
+        st?.wins !== undefined ? Number(st.wins || 0) : Number(st?.win_rate || 0) * games;
+      const prev = merged.get(normId);
+      if (prev) {
+        prev.games += games;
+        prev.wins += wins;
+      } else {
+        merged.set(normId, { games, wins });
+      }
+    }
+
+    if (fallbackItemMap && sourceMap !== fallbackItemMap) {
+      for (const [rawId, st] of Object.entries(fallbackItemMap)) {
+        const normId = normalizeItemId(rawId);
+        if (merged.has(normId) || !isCompletedShopItem(normId, coreSet)) continue;
+        const games = Number(st?.games || 0);
+        if (games <= 0) continue;
+        const wins =
+          st?.wins !== undefined ? Number(st.wins || 0) : Number(st?.win_rate || 0) * games;
+        merged.set(normId, { games, wins });
+      }
+    }
+
+    const entries = Array.from(merged.entries())
+      .map(([id, agg]) => ({
+        id,
+        w: pct2(agg.games > 0 ? agg.wins / agg.games : 0),
+        p: pct2(agg.games / denom),
+        g: agg.games,
+      }))
+      .filter((x) => coreSet.has(x.id) || x.g >= 200)
+      .sort((a, b) => b.g - a.g);
+
+    // Keep all core-build items plus top 28 most-held completed items per champion
     const kept = new Map();
-    for (const item of sorted) {
-      if (coreSet.has(item.id) || kept.size < 24) {
+    for (const item of entries) {
+      if (coreSet.has(item.id) || kept.size < 28) {
         kept.set(item.id, [item.w, item.p, item.g]);
       }
     }
-    gsHeroItems[ck] = Object.fromEntries(kept);
+    if (kept.size > 0) gsHeroItems[ck] = Object.fromEntries(kept);
+  }
+
+  const gsHeroAugmentItems = {};
+  for (const [ck, augMap] of Object.entries(ahHeroAugmentItems || {})) {
+    const coreSet = new Set((gsCoreBuilds[ck] || []).flatMap((b) => b.items));
+    const perChamp = {};
+    for (const [aid, info] of Object.entries(augMap || {})) {
+      const baselineGames = Number(info?.baseline?.games || 0);
+      const baselineWr =
+        baselineGames > 0 ? Number(info?.baseline?.wins || 0) / baselineGames : 0.5;
+      const mergedAug = new Map();
+      for (const it of info?.items || []) {
+        if (it?.low_sample) continue;
+        const normId = normalizeItemId(it?.item);
+        if (!isCompletedShopItem(normId, coreSet)) continue;
+        const games = Number(it?.games || 0);
+        if (games < 500) continue;
+        const wins = Number(it?.wins || 0);
+        const ctrlGames = Number(it?.control?.games || 0);
+        const ctrlWr = ctrlGames > 0 ? Number(it?.control?.wins || 0) / ctrlGames : baselineWr;
+        const prev = mergedAug.get(normId);
+        if (prev) {
+          prev.games += games;
+          prev.wins += wins;
+        } else {
+          mergedAug.set(normId, { games, wins, ctrlWr });
+        }
+      }
+      const ranked = Array.from(mergedAug.entries())
+        .map(([id, agg]) => {
+          const wr = agg.games > 0 ? agg.wins / agg.games : 0;
+          const delta = round2((wr - agg.ctrlWr) * 100);
+          return { id, w: pct2(wr), d: delta, g: agg.games };
+        })
+        .filter((x) => x.d >= 0.8)
+        .sort((a, b) => b.d - a.d || b.g - a.g)
+        .slice(0, 2);
+      if (ranked.length > 0) {
+        perChamp[String(aid)] = ranked.map((x) => [x.id, x.w, x.d, x.g]);
+      }
+    }
+    if (Object.keys(perChamp).length > 0) gsHeroAugmentItems[ck] = perChamp;
   }
 
   const gsHeroSpells = {};
@@ -817,6 +997,9 @@ async function main() {
     heroAugments: gsHeroAugments,
     coreBuilds: gsCoreBuilds,
     heroItems: gsHeroItems,
+    heroBoots: gsHeroBoots,
+    heroStarters: gsHeroStarters,
+    heroAugmentItems: gsHeroAugmentItems,
     heroSpells: gsHeroSpells,
   };
 

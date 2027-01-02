@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { Search } from 'lucide-react';
 import type { GameDatabase } from '../data/database';
 import { rankAllAugmentsForChampion } from '../engine/augmentEngine';
@@ -32,6 +32,7 @@ export const DatabaseView: React.FC<Props> = ({ db }) => {
   const [selectedChampKey, setSelectedChampKey] = useState<number>(
     db.championById.get('Jinx')?.key ?? db.champions[0].key
   );
+  const [selectedBuildIdx, setSelectedBuildIdx] = useState<number | undefined>(undefined);
   const [champSearch, setChampSearch] = useState('');
   const [champSort, setChampSort] = useState<'winRate' | 'default'>('winRate');
   const [augSearch, setAugSearch] = useState('');
@@ -42,6 +43,10 @@ export const DatabaseView: React.FC<Props> = ({ db }) => {
     () => db.championByKey.get(selectedChampKey) || db.champions[0],
     [db, selectedChampKey]
   );
+
+  useEffect(() => {
+    setSelectedBuildIdx(undefined);
+  }, [selectedChampion.key]);
 
   const selectedChampStat = useMemo(
     () => db.getChampionGlobalStat(selectedChampion.key),
@@ -99,8 +104,14 @@ export const DatabaseView: React.FC<Props> = ({ db }) => {
   }, [selectedChampion, db, rarityFilter, augSearch, augSort]);
 
   const build = useMemo(
-    () => recommendBuild({ champion: selectedChampion, pickedAugments: [], db }),
-    [selectedChampion, db]
+    () =>
+      recommendBuild({
+        champion: selectedChampion,
+        pickedAugments: [],
+        selectedBuildIndex: selectedBuildIdx,
+        db,
+      }),
+    [selectedChampion, selectedBuildIdx, db]
   );
 
   const globalMeta = db.globalStatsMeta;
@@ -248,42 +259,62 @@ export const DatabaseView: React.FC<Props> = ({ db }) => {
             )}
           </div>
 
-          {/* Top 3 Real China Global Core Builds */}
+          {/* Top 3 Real China Global Core Builds (interactive variant switcher) */}
           {build.globalCoreBuilds && build.globalCoreBuilds.length > 0 ? (
             <div style={{ marginTop: 12 }}>
               <div style={{ fontSize: 11.5, fontWeight: 700, color: 'var(--text-muted)', marginBottom: 6 }}>
-                国服主流三件套方案（按胜率与出场率精选）
+                国服主流三件套方案（点击切换流派，同步更新出门装、鞋履与后期备选）
               </div>
               <div className="core-build-grid">
-                {build.globalCoreBuilds.map((cb, idx) => (
-                  <div key={idx} className="core-build-card">
-                    <div className="row" style={{ gap: 5 }}>
-                      <span className="mono" style={{ fontSize: 11, color: 'var(--text-muted)', width: 18 }}>
-                        #{idx + 1}
-                      </span>
-                      {cb.items.map((item) => (
-                        <SafeIcon
-                          key={item.id}
-                          src={item.iconUrl}
-                          alt={item.name}
-                          title={`${item.name} (${item.gold}G)`}
-                          className="item-icon sm"
-                        />
-                      ))}
-                    </div>
-                    <div style={{ textAlign: 'right', flexShrink: 0 }}>
-                      <div
-                        className="mono"
-                        style={{ fontSize: 12.5, fontWeight: 700, color: winRateColor(cb.winRate) }}
-                      >
-                        {cb.winRate.toFixed(1)}%
+                {build.globalCoreBuilds.map((cb, idx) => {
+                  const isActive = idx === (build.activeBuildIndex ?? 0);
+                  const tagClass =
+                    cb.tag === '主流稳健' ? 'mainstream' : cb.tag === '高胜率' ? 'highwr' : 'alt';
+                  return (
+                    <button
+                      key={idx}
+                      type="button"
+                      className={`core-build-card ${isActive ? 'active' : ''}`}
+                      onClick={() => setSelectedBuildIdx(idx)}
+                    >
+                      <div className="stack" style={{ gap: 5, minWidth: 0 }}>
+                        <div className="row" style={{ gap: 5 }}>
+                          <span className="mono" style={{ fontSize: 11, color: 'var(--text-muted)' }}>
+                            #{idx + 1}
+                          </span>
+                          {cb.tag && (
+                            <span className={`build-variant-tag ${tagClass}`}>{cb.tag}</span>
+                          )}
+                        </div>
+                        <div className="row" style={{ gap: 5 }}>
+                          {cb.items.map((item) => (
+                            <SafeIcon
+                              key={item.id}
+                              src={item.iconUrl}
+                              alt={item.name}
+                              title={`${item.name} (${item.gold}G)`}
+                              className="item-icon sm"
+                            />
+                          ))}
+                        </div>
                       </div>
-                      <div className="mono" style={{ fontSize: 10.5, color: 'var(--text-muted)' }}>
-                        选取 {cb.pickRate.toFixed(1)}%
+                      <div style={{ textAlign: 'right', flexShrink: 0 }}>
+                        <div
+                          className="mono"
+                          style={{ fontSize: 12.5, fontWeight: 700, color: winRateColor(cb.winRate) }}
+                        >
+                          {cb.winRate.toFixed(1)}%
+                        </div>
+                        <div className="mono" style={{ fontSize: 10.5, color: 'var(--text-muted)' }}>
+                          选取 {cb.pickRate.toFixed(1)}%
+                        </div>
+                        <div className="mono" style={{ fontSize: 9.5, color: 'var(--text-muted)' }}>
+                          {formatGames(cb.games)}
+                        </div>
                       </div>
-                    </div>
-                  </div>
-                ))}
+                    </button>
+                  );
+                })}
               </div>
             </div>
           ) : (
@@ -299,6 +330,65 @@ export const DatabaseView: React.FC<Props> = ({ db }) => {
               ))}
             </div>
           )}
+
+          {/* Compact Real Starter + Boots + Situational Strip */}
+          <div className="db-build-strip">
+            {build.starter && (
+              <div className="row" style={{ gap: 6 }}>
+                <span style={{ fontSize: 11, color: 'var(--text-muted)', fontWeight: 600 }}>出门</span>
+                <SafeIcon
+                  src={build.starter.iconUrl}
+                  alt={build.starter.name}
+                  title={`${build.starter.name}${build.starterMeta?.reason ? ` · ${build.starterMeta.reason}` : ''}`}
+                  className="item-icon sm"
+                />
+                <span style={{ fontSize: 12, fontWeight: 600 }}>{build.starter.name}</span>
+              </div>
+            )}
+
+            <div className="row" style={{ gap: 6 }}>
+              <span style={{ fontSize: 11, color: 'var(--text-muted)', fontWeight: 600 }}>鞋履</span>
+              <SafeIcon
+                src={build.boots.iconUrl}
+                alt={build.boots.name}
+                title={`${build.boots.name}${build.bootsMeta?.reason ? ` · ${build.bootsMeta.reason}` : ''}`}
+                className="item-icon sm"
+              />
+              <span style={{ fontSize: 12, fontWeight: 600 }}>{build.boots.name}</span>
+              {build.bootsMeta?.pickRate !== undefined && (
+                <span className="mono" style={{ fontSize: 10.5, color: 'var(--text-muted)' }}>
+                  {build.bootsMeta.pickRate.toFixed(0)}%
+                </span>
+              )}
+              {build.bootsMeta?.alternates && build.bootsMeta.alternates.length > 0 && (
+                <span className="row" style={{ gap: 4, marginLeft: 2 }}>
+                  <span style={{ fontSize: 10.5, color: 'var(--text-muted)' }}>/</span>
+                  {build.bootsMeta.alternates.slice(0, 1).map((alt) => (
+                    <SafeIcon
+                      key={alt.item.id}
+                      src={alt.item.iconUrl}
+                      alt={alt.item.name}
+                      title={`备选鞋：${alt.item.name} (占比 ${alt.pickRate?.toFixed(0) ?? '--'}% · 胜率 ${alt.winRate?.toFixed(1) ?? '--'}%)`}
+                      className="item-icon sm"
+                    />
+                  ))}
+                </span>
+              )}
+            </div>
+
+            <div className="row" style={{ gap: 6 }}>
+              <span style={{ fontSize: 11, color: 'var(--teal)', fontWeight: 600 }}>后期备选</span>
+              {build.situationalItems.map(({ item, winRate, pickRate }) => (
+                <SafeIcon
+                  key={item.id}
+                  src={item.iconUrl}
+                  alt={item.name}
+                  title={`${item.name} (${item.gold}G)${winRate !== undefined ? ` · 胜率 ${winRate.toFixed(1)}%` : ''}${pickRate !== undefined ? ` · 持有 ${pickRate.toFixed(1)}%` : ''}`}
+                  className="item-icon sm"
+                />
+              ))}
+            </div>
+          </div>
         </div>
 
         <div className="panel">

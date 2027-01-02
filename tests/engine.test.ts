@@ -962,3 +962,239 @@ describe('ChampSelect Scout Freshness & Clipboard Broadcast Guard (v1.6.1)', () 
   });
 });
 
+describe('Data-Driven Build Engine & Holdings Pipeline (v1.7.0)', () => {
+  it('guarantees zero invalid IDs, zero duplicates, and zero LoL exclusive-group conflicts across all 173 champions x 3 variants', () => {
+    const forbiddenIds = new Set([
+      '3026', // GA (not on Map 12)
+      '3193', // Gargoyle (removed)
+      '6697', // Old SR Hubris ID (Map 12 uses 126697)
+      '228002', // Wooglet quest reward
+      '223069',
+      '226668',
+      '994403',
+      '3400',
+    ]);
+    const exclusiveGroups = [
+      ['3003', '3004', '3119', '2526'],
+      ['3036', '3033', '6694', '3071', '3302'],
+      ['3135', '3137', '4010'],
+      ['3156', '3053', '6673', '3003'],
+      ['3074', '3748', '6698', '6631'],
+    ];
+
+    for (const champ of defaultDatabase.champions) {
+      for (const variantIdx of [0, 1, 2]) {
+        const build = recommendBuild({
+          champion: champ,
+          pickedAugments: [],
+          selectedBuildIndex: variantIdx,
+          db: defaultDatabase,
+        });
+        expect(build.boots, `${champ.id} boots`).toBeDefined();
+        expect(build.coreItems.length, `${champ.id}#${variantIdx} core`).toBe(3);
+        expect(build.situationalItems.length, `${champ.id}#${variantIdx} sit`).toBe(3);
+
+        const sixItems = [
+          ...build.coreItems.map((x) => x.item.id),
+          ...build.situationalItems.map((x) => x.item.id),
+        ];
+        expect(new Set(sixItems).size, `${champ.id}#${variantIdx} unique`).toBe(6);
+
+        for (const id of [build.starter?.id, build.boots.id, ...sixItems].filter(Boolean) as string[]) {
+          expect(forbiddenIds.has(id), `${champ.id}#${variantIdx} forbidden ${id}`).toBe(false);
+          expect(defaultDatabase.itemById.has(id), `${champ.id}#${variantIdx} exists ${id}`).toBe(true);
+        }
+
+        for (const group of exclusiveGroups) {
+          const hits = sixItems.filter((id) => group.includes(id));
+          expect(hits.length, `${champ.id}#${variantIdx} exclusive group ${hits.join(',')}`).toBeLessThanOrEqual(1);
+        }
+      }
+    }
+  });
+
+  it('never recommends AD items to enchanter supports under any enemy composition', () => {
+    const adOnlyIds = new Set(['3072', '6333', '3139', '3036', '3156', '6676']);
+    const enchanters = ['Sona', 'Nami', 'Lulu', 'Soraka', 'Janna', 'Yuumi', 'Milio', 'Karma'];
+    const enemyPresets = [
+      [],
+      ['Ornn', 'DrMundo', 'Malphite', 'Soraka', 'Sona'],
+      ['Lux', 'Brand', 'Xerath', 'Syndra', 'Ahri'],
+      ['Jinx', 'Jhin', 'Lucian', 'Yasuo', 'Zed'],
+    ];
+
+    for (const champId of enchanters) {
+      const champ = defaultDatabase.championById.get(champId)!;
+      for (const enemies of enemyPresets) {
+        const enemyChamps = enemies.map((id) => defaultDatabase.championById.get(id)!);
+        const build = recommendBuild({
+          champion: champ,
+          pickedAugments: [],
+          enemyChampions: enemyChamps,
+          db: defaultDatabase,
+        });
+        const allIds = [
+          ...build.coreItems.map((x) => x.item.id),
+          ...build.situationalItems.map((x) => x.item.id),
+        ];
+        for (const id of allIds) {
+          expect(adOnlyIds.has(id), `${champId} should never get AD item ${id}`).toBe(false);
+        }
+      }
+    }
+  });
+
+  it('uses real China-server boots, adapts tank boots to enemy damage, and aligns dual-archetype variant switches', () => {
+    // Jhin -> Swifties (3009), NOT Berserker's Greaves (3006)
+    const jhin = defaultDatabase.championById.get('Jhin')!;
+    const jhinBuild = recommendBuild({ champion: jhin, pickedAugments: [], db: defaultDatabase });
+    expect(jhinBuild.boots.id).toBe('3009');
+    expect(jhinBuild.bootsMeta?.pickRate).toBeGreaterThan(40);
+    expect(jhinBuild.globalCoreBuilds?.[0].tag).toBe('主流稳健');
+    expect(jhinBuild.globalCoreBuilds?.[0].pickRate).toBeGreaterThan(15);
+
+    // Ezreal -> Ionian Boots (3158)
+    const ezreal = defaultDatabase.championById.get('Ezreal')!;
+    const ezBuild = recommendBuild({ champion: ezreal, pickedAugments: [], db: defaultDatabase });
+    expect(ezBuild.boots.id).toBe('3158');
+
+    // Ornn adapts Mercs (3111) -> Plated Steelcaps (3047) vs 3+ AD team
+    const ornn = defaultDatabase.championById.get('Ornn')!;
+    const ornnDefault = recommendBuild({ champion: ornn, pickedAugments: [], db: defaultDatabase });
+    expect(ornnDefault.boots.id).toBe('3111');
+    const ornnVsAd = recommendBuild({
+      champion: ornn,
+      pickedAugments: [],
+      enemyChampions: ['Jinx', 'Jhin', 'Lucian', 'Soraka', 'DrMundo'].map(
+        (id) => defaultDatabase.championById.get(id)!
+      ),
+      db: defaultDatabase,
+    });
+    expect(ornnVsAd.boots.id).toBe('3047');
+
+    // Lux & Brand default to high-pick mainstream build rather than low-sample snowball outlier
+    const lux = defaultDatabase.championById.get('Lux')!;
+    const luxBuild = recommendBuild({ champion: lux, pickedAugments: [], db: defaultDatabase });
+    expect(luxBuild.globalCoreBuilds?.[0].tag).toBe('主流稳健');
+    expect(luxBuild.globalCoreBuilds?.[0].pickRate).toBeGreaterThan(10);
+    expect(luxBuild.globalCoreBuilds?.[1].tag).toBe('高胜率');
+
+    // Malphite switching #0 (AP) -> #1 (Tank) flips starter, boots, and situational items consistently
+    const malphite = defaultDatabase.championById.get('Malphite')!;
+    const apMalph = recommendBuild({
+      champion: malphite,
+      pickedAugments: [],
+      selectedBuildIndex: 0,
+      db: defaultDatabase,
+    });
+    const tankMalph = recommendBuild({
+      champion: malphite,
+      pickedAugments: [],
+      selectedBuildIndex: 1,
+      db: defaultDatabase,
+    });
+    expect(apMalph.boots.id).toBe('3020');
+    expect(apMalph.situationalItems.some((s) => s.item.id === '3084')).toBe(false);
+    expect(tankMalph.starter?.id).toBe('2051');
+    expect(['3111', '3047']).toContain(tankMalph.boots.id);
+
+    // Kai'Sa switching #0 (AP) -> #1 (On-Hit AD) flips boots from Sorc Shoes (3020) to Berserker's (3006)
+    const kaisa = defaultDatabase.championById.get('Kaisa')!;
+    const apKaisa = recommendBuild({
+      champion: kaisa,
+      pickedAugments: [],
+      selectedBuildIndex: 0,
+      db: defaultDatabase,
+    });
+    const adKaisa = recommendBuild({
+      champion: kaisa,
+      pickedAugments: [],
+      selectedBuildIndex: 1,
+      db: defaultDatabase,
+    });
+    expect(apKaisa.boots.id).toBe('3020');
+    expect(adKaisa.boots.id).toBe('3006');
+  });
+
+  it('promotes empirical augment-item synergies (命运之武器) and compiles holdings/Tear merges cleanly in online sync', async () => {
+    const jinx = defaultDatabase.championById.get('Jinx')!;
+    const weaponOfDestiny = defaultDatabase.augmentById.get(3081)!;
+    expect(weaponOfDestiny).toBeDefined();
+
+    const build = recommendBuild({
+      champion: jinx,
+      pickedAugments: [weaponOfDestiny],
+      db: defaultDatabase,
+    });
+    expect(build.coreItems[0].item.id).toBe('3153'); // 破败王者之刃
+    expect(build.coreItems[0].forcedByAugment).toBe(weaponOfDestiny.name);
+    expect(build.coreItems[0].delta).toBeGreaterThan(5);
+    expect(build.augmentItemSynergies?.length).toBeGreaterThanOrEqual(1);
+
+    // All Upgrade_* augments resolve to real Map 12 items
+    for (const augId of [1379, 2143, 2140, 2157, 3150]) {
+      const aug = defaultDatabase.augmentById.get(augId)!;
+      expect(aug.linkedItemId, `augment ${aug.name} linkedItemId`).toBeTruthy();
+      expect(defaultDatabase.itemById.has(aug.linkedItemId!)).toBe(true);
+    }
+
+    // Online sync Tear merge + boot/starter/augment-item compilation + quest item exclusion
+    const { compileAramHexGlobalStats } = await import(
+      '../electron/services/globalStatsSyncService'
+    );
+    const { createDatabaseWithGlobalStats } = await import('../src/data/database');
+    const compiled = compileAramHexGlobalStats({
+      latest: { patch: '16.25', seq: 31, snapshot_at: '2027-01-02T00:00:00Z', matches: 65000000 },
+      ahHeroes: { '37': { win_rate: 0.54, pick_rate: 0.05, games: 100000, rank: 2 } },
+      ahItemMeta: {
+        '2526': { category: 'complete_equipment', total: 2250, name: '耳语头环' },
+        '6621': { category: 'complete_equipment', total: 2500, name: '黎明核心' },
+        '228002': { category: 'other', total: 6000, name: '沃格勒特的巫师帽' },
+      },
+      ahHeroItemHoldings: {
+        '37': {
+          '3158': { games: 40000, wins: 22000, win_rate: 0.55 },
+          '3020': { games: 10000, wins: 5000, win_rate: 0.5 },
+          '3112': { games: 9000, wins: 5100, win_rate: 0.5667 },
+          '2526': { games: 5000, wins: 2300, win_rate: 0.46 },
+          '2530': { games: 45000, wins: 25200, win_rate: 0.56 },
+          '228002': { games: 1000, wins: 700, win_rate: 0.7 },
+          '3400': { games: 2000, wins: 1000, win_rate: 0.5 },
+        },
+      },
+      ahHeroAugmentItems: {
+        '37': {
+          '3081': {
+            baseline: { games: 100000, wins: 54000 },
+            items: [
+              {
+                item: '6621',
+                games: 4000,
+                wins: 2360,
+                low_sample: false,
+                control: { games: 90000, wins: 49500 },
+              },
+            ],
+          },
+        },
+      },
+    });
+
+    const hotDb = createDatabaseWithGlobalStats(compiled);
+    expect(hotDb.getHeroBootsGlobal(37)[0]).toMatchObject({ itemId: '3158', pickRate: 80 });
+    expect(hotDb.getHeroStartersGlobal(37)[0]?.itemId).toBe('3112');
+    // 2526 (5000g) + 2530 (45000g) merged cleanly to 50000 games (50% pickRate, 55% WR)
+    const tearItem = hotDb.getItemGlobalStat(37, '2526');
+    expect(tearItem?.games).toBe(50000);
+    expect(tearItem?.winRate).toBe(55);
+    expect(hotDb.getItemGlobalStat(37, '228002')).toBeNull();
+    expect(hotDb.getItemGlobalStat(37, '3400')).toBeNull();
+    expect(hotDb.getAugmentItemsGlobal(37, 3081)[0]).toMatchObject({
+      itemId: '6621',
+      winRate: 59,
+      delta: 4,
+    });
+  });
+});
+
+

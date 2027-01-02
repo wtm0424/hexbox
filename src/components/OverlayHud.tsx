@@ -38,6 +38,7 @@ export const OverlayHud: React.FC<Props> = ({
   const [localMsg, setLocalMsg] = useState<string | null>(null);
   const [manualOpen, setManualOpen] = useState(false);
   const [manualQuery, setManualQuery] = useState('');
+  const [selectedBuildIdx, setSelectedBuildIdx] = useState<number | undefined>(undefined);
   const [liveScout, setLiveScout] = useState<LiveTenPlayerScoutResult | null>(null);
   const [sendingChat, setSendingChat] = useState(false);
 
@@ -83,6 +84,10 @@ export const OverlayHud: React.FC<Props> = ({
     return id ? db.championByKey.get(id) ?? null : null;
   }, [connection.phase, champSelect, liveMatch, db]);
 
+  useEffect(() => {
+    setSelectedBuildIdx(undefined);
+  }, [myChampion?.key]);
+
   const pickedAugments = useMemo(
     () =>
       (liveMatch?.pickedAugmentIds || [])
@@ -120,8 +125,14 @@ export const OverlayHud: React.FC<Props> = ({
 
   const build = useMemo(() => {
     if (!myChampion) return null;
-    return recommendBuild({ champion: myChampion, pickedAugments, enemyChampions, db });
-  }, [myChampion, pickedAugments, enemyChampions, db]);
+    return recommendBuild({
+      champion: myChampion,
+      pickedAugments,
+      enemyChampions,
+      selectedBuildIndex: selectedBuildIdx,
+      db,
+    });
+  }, [myChampion, pickedAugments, enemyChampions, selectedBuildIdx, db]);
 
   const csAdvice = useMemo(() => {
     if (!champSelect) return null;
@@ -402,23 +413,63 @@ export const OverlayHud: React.FC<Props> = ({
 
             {build && (
               <div className="overlay-card">
-                <div className="row" style={{ justifyContent: 'space-between' }}>
+                <div className="row" style={{ justifyContent: 'space-between', gap: 6 }}>
                   <span style={{ fontSize: 11.5, fontWeight: 700, color: 'var(--teal)' }}>
-                    国服主流核心出装预览
+                    国服核心出装预览
                   </span>
-                  {build.globalCoreBuilds?.[0] && (
+                  {build.globalCoreBuilds?.[build.activeBuildIndex ?? 0] && (
                     <span className="mono" style={{ fontSize: 10.5, color: 'var(--emerald)' }}>
-                      胜率 {build.globalCoreBuilds[0].winRate.toFixed(1)}%
+                      胜率 {build.globalCoreBuilds[build.activeBuildIndex ?? 0].winRate.toFixed(1)}% · 选{' '}
+                      {build.globalCoreBuilds[build.activeBuildIndex ?? 0].pickRate.toFixed(1)}%
                     </span>
                   )}
                 </div>
+                {build.globalCoreBuilds && build.globalCoreBuilds.length > 1 && (
+                  <div className="hud-build-tabs">
+                    {build.globalCoreBuilds.map((cb, idx) => (
+                      <button
+                        key={idx}
+                        type="button"
+                        className={`hud-build-tab ${idx === (build.activeBuildIndex ?? 0) ? 'active' : ''}`}
+                        onClick={() => setSelectedBuildIdx(idx)}
+                      >
+                        #{idx + 1} {cb.tag || '流派'}
+                      </button>
+                    ))}
+                  </div>
+                )}
                 <div className="row" style={{ gap: 6, flexWrap: 'wrap' }}>
                   {build.starter && (
-                    <SafeIcon src={build.starter.iconUrl} alt={build.starter.name} className="item-icon sm" />
+                    <SafeIcon
+                      src={build.starter.iconUrl}
+                      alt={build.starter.name}
+                      title={`出门：${build.starter.name}`}
+                      className="item-icon sm"
+                    />
                   )}
-                  <SafeIcon src={build.boots.iconUrl} alt={build.boots.name} className="item-icon sm" />
-                  {build.coreItems.map(({ item }) => (
-                    <SafeIcon key={item.id} src={item.iconUrl} alt={item.name} className="item-icon sm" />
+                  <SafeIcon
+                    src={build.boots.iconUrl}
+                    alt={build.boots.name}
+                    title={`鞋履：${build.boots.name}${build.bootsMeta?.pickRate !== undefined ? ` (${build.bootsMeta.pickRate.toFixed(0)}%)` : ''}`}
+                    className="item-icon sm"
+                  />
+                  {build.coreItems.map(({ item, winRate }) => (
+                    <SafeIcon
+                      key={item.id}
+                      src={item.iconUrl}
+                      alt={item.name}
+                      title={`核心：${item.name}${winRate !== undefined ? ` · 胜率 ${winRate.toFixed(1)}%` : ''}`}
+                      className="item-icon sm"
+                    />
+                  ))}
+                  {build.situationalItems.slice(0, 2).map(({ item, winRate }) => (
+                    <SafeIcon
+                      key={item.id}
+                      src={item.iconUrl}
+                      alt={item.name}
+                      title={`备选：${item.name}${winRate !== undefined ? ` · 胜率 ${winRate.toFixed(1)}%` : ''}`}
+                      className="item-icon sm"
+                    />
                   ))}
                 </div>
               </div>
@@ -717,31 +768,62 @@ export const OverlayHud: React.FC<Props> = ({
             {/* Dynamic Recommended Build — ALWAYS visible during InProgress */}
             {build && (
               <div className="overlay-card">
-                <div className="row" style={{ justifyContent: 'space-between' }}>
+                <div className="row" style={{ justifyContent: 'space-between', gap: 6 }}>
                   <span style={{ fontSize: 11.5, fontWeight: 700, color: 'var(--gold-bright)' }}>
                     {myChampion?.name} · 动态推荐出装
                   </span>
                   <span className="mono" style={{ fontSize: 10.5, color: 'var(--text-muted)' }}>
                     {pickedAugments.length > 0
                       ? `已联动 ${pickedAugments.length} 符文`
-                      : build.globalCoreBuilds?.[0]
-                        ? `主流胜率 ${build.globalCoreBuilds[0].winRate.toFixed(1)}%`
+                      : build.globalCoreBuilds?.[build.activeBuildIndex ?? 0]
+                        ? `胜率 ${build.globalCoreBuilds[build.activeBuildIndex ?? 0].winRate.toFixed(1)}% · 选 ${build.globalCoreBuilds[build.activeBuildIndex ?? 0].pickRate.toFixed(1)}%`
                         : '已结合敌方阵容'}
                   </span>
                 </div>
+                {build.globalCoreBuilds && build.globalCoreBuilds.length > 1 && (
+                  <div className="hud-build-tabs">
+                    {build.globalCoreBuilds.map((cb, idx) => (
+                      <button
+                        key={idx}
+                        type="button"
+                        className={`hud-build-tab ${idx === (build.activeBuildIndex ?? 0) ? 'active' : ''}`}
+                        onClick={() => setSelectedBuildIdx(idx)}
+                      >
+                        #{idx + 1} {cb.tag || '流派'}
+                      </button>
+                    ))}
+                  </div>
+                )}
                 <div className="row" style={{ gap: 6, flexWrap: 'wrap' }}>
                   {build.starter && (
-                    <SafeIcon src={build.starter.iconUrl} alt={build.starter.name} className="item-icon sm" />
+                    <SafeIcon
+                      src={build.starter.iconUrl}
+                      alt={build.starter.name}
+                      title={`出门：${build.starter.name}`}
+                      className="item-icon sm"
+                    />
                   )}
-                  <SafeIcon src={build.boots.iconUrl} alt={build.boots.name} className="item-icon sm" />
-                  {build.coreItems.map(({ item }) => (
-                    <SafeIcon key={item.id} src={item.iconUrl} alt={item.name} className="item-icon sm" />
-                  ))}
-                  {build.situationalItems.slice(0, 2).map(({ item }) => (
+                  <SafeIcon
+                    src={build.boots.iconUrl}
+                    alt={build.boots.name}
+                    title={`鞋履：${build.boots.name}${build.bootsMeta?.reason ? ` · ${build.bootsMeta.reason}` : ''}`}
+                    className="item-icon sm"
+                  />
+                  {build.coreItems.map(({ item, winRate, pickRate }) => (
                     <SafeIcon
                       key={item.id}
                       src={item.iconUrl}
                       alt={item.name}
+                      title={`核心：${item.name}${winRate !== undefined ? ` · 胜率 ${winRate.toFixed(1)}%` : ''}${pickRate !== undefined ? ` · 持有 ${pickRate.toFixed(0)}%` : ''}`}
+                      className="item-icon sm"
+                    />
+                  ))}
+                  {build.situationalItems.slice(0, 2).map(({ item, winRate, pickRate }) => (
+                    <SafeIcon
+                      key={item.id}
+                      src={item.iconUrl}
+                      alt={item.name}
+                      title={`备选：${item.name}${winRate !== undefined ? ` · 胜率 ${winRate.toFixed(1)}%` : ''}${pickRate !== undefined ? ` · 持有 ${pickRate.toFixed(0)}%` : ''}`}
                       className="item-icon sm"
                     />
                   ))}

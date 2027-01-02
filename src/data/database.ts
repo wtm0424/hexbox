@@ -7,12 +7,14 @@ import globalStatsJson from './generated/globalStats.json';
 import type {
   Augment,
   AugmentGlobalStat,
+  AugmentItemGlobalStat,
   Champion,
   ChampionGlobalStat,
   CoreBuildGlobalStat,
   GameDataMeta,
   GameItem,
   GlobalStatsMeta,
+  HeroItemEntryGlobalStat,
   ItemGlobalStat,
   RawGlobalStatsDataset,
   SpellPairGlobalStat,
@@ -38,6 +40,10 @@ export interface GameDatabase {
   getAugmentGlobalStat: (champKey: number, augmentId: number) => AugmentGlobalStat | null;
   getCoreBuildsGlobal: (champKey: number) => CoreBuildGlobalStat[];
   getItemGlobalStat: (champKey: number, itemId: string) => ItemGlobalStat | null;
+  getHeroItemsGlobal: (champKey: number) => HeroItemEntryGlobalStat[];
+  getHeroBootsGlobal: (champKey: number) => HeroItemEntryGlobalStat[];
+  getHeroStartersGlobal: (champKey: number) => HeroItemEntryGlobalStat[];
+  getAugmentItemsGlobal: (champKey: number, augmentId: number) => AugmentItemGlobalStat[];
   getTopSpellsGlobal: (champKey: number) => SpellPairGlobalStat[];
 }
 
@@ -136,6 +142,55 @@ export function createDatabase(data: {
     };
   };
 
+  const getHeroItemsGlobal = (champKey: number): HeroItemEntryGlobalStat[] => {
+    const raw = gs?.heroItems?.[String(champKey)];
+    if (!raw) return [];
+    return Object.entries(raw)
+      .map(([itemId, tuple]) => ({
+        itemId: String(itemId),
+        winRate: tuple[0],
+        pickRate: tuple[1],
+        games: tuple[2],
+      }))
+      .sort((a, b) => b.games - a.games);
+  };
+
+  const getHeroBootsGlobal = (champKey: number): HeroItemEntryGlobalStat[] => {
+    const raw = gs?.heroBoots?.[String(champKey)];
+    if (!Array.isArray(raw)) return [];
+    return raw.map(([itemId, winRate, pickRate, games]) => ({
+      itemId: String(itemId),
+      winRate,
+      pickRate,
+      games,
+    }));
+  };
+
+  const getHeroStartersGlobal = (champKey: number): HeroItemEntryGlobalStat[] => {
+    const raw = gs?.heroStarters?.[String(champKey)];
+    if (!Array.isArray(raw)) return [];
+    return raw.map(([itemId, winRate, pickRate, games]) => ({
+      itemId: String(itemId),
+      winRate,
+      pickRate,
+      games,
+    }));
+  };
+
+  const getAugmentItemsGlobal = (
+    champKey: number,
+    augmentId: number
+  ): AugmentItemGlobalStat[] => {
+    const raw = gs?.heroAugmentItems?.[String(champKey)]?.[String(augmentId)];
+    if (!Array.isArray(raw)) return [];
+    return raw.map(([itemId, winRate, delta, games]) => ({
+      itemId: String(itemId),
+      winRate,
+      delta,
+      games,
+    }));
+  };
+
   const getTopSpellsGlobal = (champKey: number): SpellPairGlobalStat[] => {
     const raw = gs?.heroSpells?.[String(champKey)];
     if (!Array.isArray(raw)) return [];
@@ -166,6 +221,10 @@ export function createDatabase(data: {
     getAugmentGlobalStat,
     getCoreBuildsGlobal,
     getItemGlobalStat,
+    getHeroItemsGlobal,
+    getHeroBootsGlobal,
+    getHeroStartersGlobal,
+    getAugmentItemsGlobal,
     getTopSpellsGlobal,
   };
 }

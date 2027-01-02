@@ -268,7 +268,7 @@
     "id": "2526",
     "name": "耳语头环",
     "gold": 2250,
-    "plaintext": "海克斯大乱斗成装 (2250G)",
+    "plaintext": "200生命值；8%治疗和护盾强度；75%基础法力回复；300法力；和谐；获得0%治疗和护盾强度。；法力流 (8秒，最大5层)；技能在命中时会",
     "tags": [
       "Health",
       "Mana",
@@ -282,7 +282,7 @@
     ],
     "isBoots": false,
     "isStarter": false,
-    "iconUrl": "https://game.gtimg.cn/images/lol/act/img/item/2526.png"
+    "iconUrl": "https://ddragon.leagueoflegends.com/cdn/16.24.1/img/item/2526.png"
   },
   {
     "id": "3003",

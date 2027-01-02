@@ -2621,7 +2621,7 @@
       "healShield"
     ],
     "basePower": 76,
-    "linkedItemId": null
+    "linkedItemId": "124011"
   },
   {
     "id": 2032,
@@ -3411,7 +3411,7 @@
       "damage"
     ],
     "basePower": 71,
-    "linkedItemId": null
+    "linkedItemId": "6610"
   },
   {
     "id": 2140,
@@ -3427,7 +3427,7 @@
       "damage"
     ],
     "basePower": 71,
-    "linkedItemId": null
+    "linkedItemId": "3074"
   },
   {
     "id": 3025,
@@ -3720,7 +3720,7 @@
       "utility"
     ],
     "basePower": 67,
-    "linkedItemId": null
+    "linkedItemId": "6333"
   },
   {
     "id": 3086,
@@ -4204,7 +4204,7 @@
       "burst"
     ],
     "basePower": 71,
-    "linkedItemId": null
+    "linkedItemId": "4646"
   },
   {
     "id": 3159,

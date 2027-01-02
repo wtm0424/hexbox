@@ -64,6 +64,7 @@ export const LiveCompanionView: React.FC<Props> = ({
   const [scanning, setScanning] = useState(false);
   const [slotPickerIndex, setSlotPickerIndex] = useState<number | null>(null);
   const [slotSearch, setSlotSearch] = useState('');
+  const [selectedBuildIdx, setSelectedBuildIdx] = useState<number | undefined>(undefined);
   const [liveScout, setLiveScout] = useState<LiveTenPlayerScoutResult | null>(null);
   const [scoutLoading, setScoutLoading] = useState(false);
   const scoutReqIdRef = useRef(0);
@@ -123,6 +124,10 @@ export const LiveCompanionView: React.FC<Props> = ({
     return id ? db.championByKey.get(id) ?? null : null;
   }, [connection.phase, champSelect, liveMatch, lastPostMatch, db]);
 
+  useEffect(() => {
+    setSelectedBuildIdx(undefined);
+  }, [myChampion?.key]);
+
   const myChampionGlobalStat = useMemo(
     () => (myChampion ? db.getChampionGlobalStat(myChampion.key) : null),
     [myChampion, db]
@@ -176,9 +181,10 @@ export const LiveCompanionView: React.FC<Props> = ({
       champion: myChampion,
       pickedAugments,
       enemyChampions,
+      selectedBuildIndex: selectedBuildIdx,
       db,
     });
-  }, [myChampion, pickedAugments, enemyChampions, db]);
+  }, [myChampion, pickedAugments, enemyChampions, selectedBuildIdx, db]);
 
   const postAnalysis = useMemo(() => {
     if (!lastPostMatch) return null;
@@ -873,59 +879,199 @@ export const LiveCompanionView: React.FC<Props> = ({
 
                 {buildRec.globalCoreBuilds && buildRec.globalCoreBuilds.length > 0 && (
                   <div style={{ marginBottom: 12 }}>
-                    <div style={{ fontSize: 11.5, fontWeight: 700, color: 'var(--text-muted)', marginBottom: 6 }}>
-                      国服高胜率主流三件套参考
+                    <div
+                      className="row"
+                      style={{ justifyContent: 'space-between', marginBottom: 6 }}
+                    >
+                      <span style={{ fontSize: 11.5, fontWeight: 700, color: 'var(--text-muted)' }}>
+                        国服全服流派三件套（点击切换流派，鞋履与备选装自动联动）
+                      </span>
                     </div>
                     <div className="core-build-grid">
-                      {buildRec.globalCoreBuilds.map((cb, idx) => (
-                        <div key={idx} className="core-build-card">
-                          <div className="row" style={{ gap: 5 }}>
-                            <span className="mono" style={{ fontSize: 11, color: 'var(--text-muted)', width: 18 }}>
-                              #{idx + 1}
-                            </span>
-                            {cb.items.map((item) => (
-                              <SafeIcon
-                                key={item.id}
-                                src={item.iconUrl}
-                                alt={item.name}
-                                title={`${item.name} (${item.gold}G)`}
-                                className="item-icon sm"
-                              />
-                            ))}
-                          </div>
-                          <div style={{ textAlign: 'right', flexShrink: 0 }}>
-                            <div
-                              className="mono"
-                              style={{ fontSize: 12, fontWeight: 700, color: winRateTone(cb.winRate) }}
-                            >
-                              {cb.winRate.toFixed(1)}%
+                      {buildRec.globalCoreBuilds.map((cb, idx) => {
+                        const isActive = idx === (buildRec.activeBuildIndex ?? 0);
+                        const tagClass =
+                          cb.tag === '主流稳健'
+                            ? 'mainstream'
+                            : cb.tag === '高胜率'
+                              ? 'highwr'
+                              : 'alt';
+                        return (
+                          <button
+                            key={idx}
+                            type="button"
+                            className={`core-build-card ${isActive ? 'active' : ''}`}
+                            onClick={() => setSelectedBuildIdx(idx)}
+                          >
+                            <div className="stack" style={{ gap: 5, minWidth: 0 }}>
+                              <div className="row" style={{ gap: 5 }}>
+                                <span
+                                  className="mono"
+                                  style={{ fontSize: 11, color: 'var(--text-muted)' }}
+                                >
+                                  #{idx + 1}
+                                </span>
+                                {cb.tag && (
+                                  <span className={`build-variant-tag ${tagClass}`}>{cb.tag}</span>
+                                )}
+                              </div>
+                              <div className="row" style={{ gap: 5 }}>
+                                {cb.items.map((item) => (
+                                  <SafeIcon
+                                    key={item.id}
+                                    src={item.iconUrl}
+                                    alt={item.name}
+                                    title={`${item.name} (${item.gold}G)`}
+                                    className="item-icon sm"
+                                  />
+                                ))}
+                              </div>
                             </div>
-                            <div className="mono" style={{ fontSize: 10, color: 'var(--text-muted)' }}>
-                              选取 {cb.pickRate.toFixed(1)}%
+                            <div style={{ textAlign: 'right', flexShrink: 0 }}>
+                              <div
+                                className="mono"
+                                style={{
+                                  fontSize: 12.5,
+                                  fontWeight: 700,
+                                  color: winRateTone(cb.winRate),
+                                }}
+                              >
+                                {cb.winRate.toFixed(1)}%
+                              </div>
+                              <div className="mono" style={{ fontSize: 10, color: 'var(--text-muted)' }}>
+                                选取 {cb.pickRate.toFixed(1)}%
+                              </div>
+                              <div className="mono" style={{ fontSize: 9.5, color: 'var(--text-muted)' }}>
+                                {formatSampleCount(cb.games)}
+                              </div>
                             </div>
-                          </div>
-                        </div>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+                )}
+
+                {buildRec.augmentItemSynergies && buildRec.augmentItemSynergies.length > 0 && (
+                  <div className="aug-synergy-banner">
+                    <div className="row" style={{ gap: 6 }}>
+                      <Sparkles size={14} color="var(--emerald)" />
+                      <span style={{ fontWeight: 700, color: 'var(--emerald)' }}>
+                        国服海克斯×装备质变实测
+                      </span>
+                    </div>
+                    <div className="row-wrap" style={{ gap: 8 }}>
+                      {buildRec.augmentItemSynergies.slice(0, 2).map((syn, sIdx) => (
+                        <span key={`${syn.augmentName}-${syn.item.id}-${sIdx}`} className="row" style={{ gap: 5 }}>
+                          <SafeIcon
+                            src={syn.item.iconUrl}
+                            alt={syn.item.name}
+                            className="item-icon sm"
+                          />
+                          <span>
+                            「{syn.augmentName}」→ <strong>{syn.item.name}</strong>
+                          </span>
+                          <span className="mono" style={{ fontWeight: 700, color: 'var(--emerald)' }}>
+                            {syn.winRate.toFixed(1)}% (+{syn.delta.toFixed(1)}%)
+                          </span>
+                        </span>
                       ))}
                     </div>
                   </div>
                 )}
 
-                <div className="row-wrap" style={{ marginBottom: 12, gap: 12 }}>
+                <div className="row-wrap" style={{ marginBottom: 12, gap: 10 }}>
                   {buildRec.starter && (
-                    <div className="row" style={{ background: 'var(--bg-inset)', padding: '6px 10px', borderRadius: 7 }}>
-                      <SafeIcon src={buildRec.starter.iconUrl} alt={buildRec.starter.name} className="item-icon sm" />
+                    <div
+                      className="row"
+                      style={{
+                        background: 'var(--bg-inset)',
+                        padding: '7px 10px',
+                        borderRadius: 8,
+                        border: '1px solid var(--border-subtle)',
+                      }}
+                    >
+                      <SafeIcon
+                        src={buildRec.starter.iconUrl}
+                        alt={buildRec.starter.name}
+                        className="item-icon sm"
+                      />
                       <div>
                         <div style={{ fontSize: 11, color: 'var(--text-muted)' }}>出门装</div>
-                        <div style={{ fontSize: 12.5, fontWeight: 600 }}>{buildRec.starter.name}</div>
+                        <div style={{ fontSize: 12.5, fontWeight: 600 }}>
+                          {buildRec.starter.name}
+                        </div>
+                        {buildRec.starterMeta?.reason && (
+                          <div
+                            className="mono"
+                            style={{ fontSize: 10, color: 'var(--text-muted)' }}
+                          >
+                            {buildRec.starterMeta.reason}
+                          </div>
+                        )}
                       </div>
                     </div>
                   )}
-                  <div className="row" style={{ background: 'var(--bg-inset)', padding: '6px 10px', borderRadius: 7 }}>
-                    <SafeIcon src={buildRec.boots.iconUrl} alt={buildRec.boots.name} className="item-icon sm" />
-                    <div>
-                      <div style={{ fontSize: 11, color: 'var(--text-muted)' }}>推荐鞋子</div>
-                      <div style={{ fontSize: 12.5, fontWeight: 600 }}>{buildRec.boots.name}</div>
+                  <div
+                    className="row"
+                    style={{
+                      background: 'var(--bg-inset)',
+                      padding: '7px 10px',
+                      borderRadius: 8,
+                      border: '1px solid var(--border-subtle)',
+                      flex: 1,
+                      minWidth: 230,
+                      justifyContent: 'space-between',
+                      gap: 10,
+                    }}
+                  >
+                    <div className="row" style={{ gap: 8 }}>
+                      <SafeIcon
+                        src={buildRec.boots.iconUrl}
+                        alt={buildRec.boots.name}
+                        className="item-icon sm"
+                      />
+                      <div>
+                        <div style={{ fontSize: 11, color: 'var(--text-muted)' }}>
+                          国服实测推荐鞋履
+                        </div>
+                        <div style={{ fontSize: 12.5, fontWeight: 600 }}>
+                          {buildRec.boots.name}
+                        </div>
+                        {buildRec.bootsMeta?.reason && (
+                          <div style={{ fontSize: 10.5, color: 'var(--text-muted)' }}>
+                            {buildRec.bootsMeta.reason}
+                          </div>
+                        )}
+                      </div>
                     </div>
+                    {buildRec.bootsMeta?.alternates && buildRec.bootsMeta.alternates.length > 0 && (
+                      <div className="row" style={{ gap: 6, flexShrink: 0 }}>
+                        <span style={{ fontSize: 10.5, color: 'var(--text-muted)' }}>备选</span>
+                        {buildRec.bootsMeta.alternates.map((alt) => (
+                          <div
+                            key={alt.item.id}
+                            className="row"
+                            style={{ gap: 3 }}
+                            title={`${alt.item.name} · 选鞋占比 ${alt.pickRate?.toFixed(1) ?? '--'}% · 胜率 ${alt.winRate?.toFixed(1) ?? '--'}%`}
+                          >
+                            <SafeIcon
+                              src={alt.item.iconUrl}
+                              alt={alt.item.name}
+                              className="item-icon sm"
+                            />
+                            {alt.pickRate !== undefined && (
+                              <span
+                                className="mono"
+                                style={{ fontSize: 10, color: 'var(--text-muted)' }}
+                              >
+                                {alt.pickRate.toFixed(0)}%
+                              </span>
+                            )}
+                          </div>
+                        ))}
+                      </div>
+                    )}
                   </div>
                 </div>
 
@@ -934,13 +1080,76 @@ export const LiveCompanionView: React.FC<Props> = ({
                     <div style={{ fontSize: 12, fontWeight: 700, color: 'var(--gold-bright)' }}>
                       核心三件套
                     </div>
-                    {buildRec.coreItems.map(({ item, reason, forcedByAugment, winRate }) => (
+                    {buildRec.coreItems.map(
+                      ({ item, reason, forcedByAugment, winRate, pickRate, delta }) => (
+                        <div key={item.id} className="build-item-row">
+                          <SafeIcon src={item.iconUrl} alt={item.name} className="item-icon" />
+                          <div style={{ minWidth: 0 }}>
+                            <div className="row-wrap" style={{ gap: 6 }}>
+                              <span className="build-item-name">{item.name}</span>
+                              <span
+                                className="mono"
+                                style={{ fontSize: 11, color: 'var(--text-muted)' }}
+                              >
+                                {item.gold}G
+                              </span>
+                              {winRate !== undefined && (
+                                <span
+                                  className="mono"
+                                  style={{
+                                    fontSize: 11,
+                                    fontWeight: 700,
+                                    color: winRateTone(winRate),
+                                  }}
+                                >
+                                  胜率 {winRate.toFixed(1)}%
+                                </span>
+                              )}
+                              {pickRate !== undefined && (
+                                <span
+                                  className="mono"
+                                  style={{ fontSize: 10.5, color: 'var(--text-muted)' }}
+                                >
+                                  持有 {pickRate.toFixed(0)}%
+                                </span>
+                              )}
+                              {delta !== undefined && (
+                                <span
+                                  className="mono"
+                                  style={{
+                                    fontSize: 10.5,
+                                    fontWeight: 700,
+                                    color: 'var(--emerald)',
+                                  }}
+                                >
+                                  +{delta.toFixed(1)}%
+                                </span>
+                              )}
+                              {forcedByAugment && (
+                                <span className="tag-chip accent">海克斯联动</span>
+                              )}
+                            </div>
+                            <div className="build-item-reason">{reason}</div>
+                          </div>
+                        </div>
+                      )
+                    )}
+                  </div>
+
+                  <div className="stack" style={{ gap: 8 }}>
+                    <div style={{ fontSize: 12, fontWeight: 700, color: 'var(--teal)' }}>
+                      后期备选与针对变阵（国服本英雄实测）
+                    </div>
+                    {buildRec.situationalItems.map(({ item, reason, winRate, pickRate }) => (
                       <div key={item.id} className="build-item-row">
                         <SafeIcon src={item.iconUrl} alt={item.name} className="item-icon" />
                         <div style={{ minWidth: 0 }}>
                           <div className="row-wrap" style={{ gap: 6 }}>
                             <span className="build-item-name">{item.name}</span>
-                            <span className="mono" style={{ fontSize: 11, color: 'var(--text-muted)' }}>
+                            <span
+                              className="mono"
+                              style={{ fontSize: 11, color: 'var(--text-muted)' }}
+                            >
                               {item.gold}G
                             </span>
                             {winRate !== undefined && (
@@ -955,39 +1164,12 @@ export const LiveCompanionView: React.FC<Props> = ({
                                 胜率 {winRate.toFixed(1)}%
                               </span>
                             )}
-                            {forcedByAugment && (
-                              <span className="tag-chip accent">海克斯联动</span>
-                            )}
-                          </div>
-                          <div className="build-item-reason">{reason}</div>
-                        </div>
-                      </div>
-                    ))}
-                  </div>
-
-                  <div className="stack" style={{ gap: 8 }}>
-                    <div style={{ fontSize: 12, fontWeight: 700, color: 'var(--teal)' }}>
-                      针对敌方变阵备选
-                    </div>
-                    {buildRec.situationalItems.map(({ item, reason, winRate }) => (
-                      <div key={item.id} className="build-item-row">
-                        <SafeIcon src={item.iconUrl} alt={item.name} className="item-icon" />
-                        <div style={{ minWidth: 0 }}>
-                          <div className="row-wrap" style={{ gap: 6 }}>
-                            <span className="build-item-name">{item.name}</span>
-                            <span className="mono" style={{ fontSize: 11, color: 'var(--text-muted)' }}>
-                              {item.gold}G
-                            </span>
-                            {winRate !== undefined && (
+                            {pickRate !== undefined && (
                               <span
                                 className="mono"
-                                style={{
-                                  fontSize: 11,
-                                  fontWeight: 700,
-                                  color: winRateTone(winRate),
-                                }}
+                                style={{ fontSize: 10.5, color: 'var(--text-muted)' }}
                               >
-                                胜率 {winRate.toFixed(1)}%
+                                持有 {pickRate.toFixed(0)}%
                               </span>
                             )}
                           </div>
